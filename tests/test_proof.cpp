@@ -399,6 +399,10 @@ static void TestRules()
 	};
 	Check("remove", CheckCircuit(distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, {} }), error));
 	Check("add", CheckCircuit(distort({ 1, MATRIX_SHARED, 1, 2, { 0, 1, 2, 3 }, { 1, 1 } }), error));
+	Check("route", CheckCircuit(distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, {}, { 1, 0 } }), error));
+	refuse("route of another size", distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, {}, { 1, 0, 0 } }), "wrong size");
+	refuse("route and add", distort({ 1, MATRIX_SHARED, 1, 1, { 0, 1 }, { 1 }, { 1, 0 } }), "wrong size");
+	refuse("route not of size 1", distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, {}, { 1, 1 } }), "size 1");
 	refuse("no strength", distort({ 1, MATRIX_ALL, 0, 1, { 0, 1 }, {} }), "without strength");
 	refuse("not of size 1", distort({ 1, MATRIX_ALL, 1, 1, { 1, 1 }, {} }), "size 1");
 	refuse("not a number", distort({ 1, MATRIX_ALL, 1, 1, { NAN, 1 }, {} }), "not a number");
@@ -450,6 +454,14 @@ static void TestBadFiles()
 	Check("nothing", !reads(""));
 	const std::string bent = "pulse 1\ncircuit A\nalways head 2 1 0.5\nremove 3 all -1.5 1 3f19999a3f4ccccd\nadd 4 ssm 1 1 3f8000003f800000 3f800000\nend\n";
 	Check("good distortions", reads(bent));
+	const std::string way = "pulse 1\ncircuit A\nroute 3 all 0.5 1 000000003f800000 3f80000000000000\nend\n";
+	std::vector<Circuit> routed;
+	std::istringstream stream(way);
+	std::string why;
+	Circuit made = MakeCircuit("A");
+	Route(made, 3, { 2, 0 }, { 0, 5 }, 0.5f);
+	Check("route file", ReadCircuits(stream, routed, why) && "pulse 1\n" + WriteCircuit(routed[0]) == way && "pulse 1\n" + WriteCircuit(made) == way);
+	Check("route with one side", !reads("pulse 1\ncircuit A\nroute 3 all 0.5 1 000000003f800000\nend\n"));
 	const char* broken[][2] = { { "all -1.5", "none -1.5" }, { "all -1.5", "all" }, { "3f19999a3f4ccccd", "3f19999a3f4cccc" }, { "3f19999a3f4ccccd", "3F19999A3F4CCCCD" }, { "3f19999a3f4ccccd", "3f800000" "3f800000" }, { "3f19999a3f4ccccd", "3f19999a3f4ccccd 3f800000" },
 		{ " 3f800000\nend", "\nend" }, { "add 4 ssm", "add 4 all" }, { "always head 2 1 0.5", "always head 2 0.5" }, { "always head 2 1 0.5", "always head 2 1 1" } };
 	for (auto& pair : broken)

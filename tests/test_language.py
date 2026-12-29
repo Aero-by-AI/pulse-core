@@ -249,6 +249,13 @@ def test_weights():
     check(max(abs(x - y) for x, y in zip(came, mixed)) < 1e-6, 'a sum of concepts')
     gives('At(Always) { Scale({ Expert(3, 7), Shared(2) }, 0.5f); }', 'always expert 3 7 0.5', 'always shared 2 0.5')
     check(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);') == ['2*a - 0.25*b 0 Along(3, 1*a) > 0.25'], str(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);')))
+    gives('Route(4, a, b, 0.5f);\nRemove(4, a);', f"route 4 all 0.5 1 {bits('b', 4)} {bits('a', 4)}", f"remove 4 all 1 1 {bits('a', 4)}")
+    refuses('Route(3, a, a);', 'needs two different concepts', 5)
+    refuses('Route(3, a, b - b);', 'cancelled out', 5)
+    refuses('Route(3, a, b, 4.0f);', 'out of range', 5)
+    refuses('Route(-1, a, b);', 'layer -1 does not exist', 5)
+    refuses('At(Always) { Route(3, a, b); }', 'Route goes outside At', 5)
+    refuses('At(FirstWord) { Route(3, a, b); }', 'Route goes outside At(FirstWord)', 5)
     refuses('Remove(3, a, 0.0f);', 'out of range', 5)
     refuses('Remove(3, a, 3.5f);', 'out of range', 5)
     refuses('Reinforce(3, a, -1.0f);', 'Reinforce already sets the side', 5)
@@ -269,6 +276,19 @@ def test_weights():
 
 def printed_with(body):
     return [text for _, text in pulse.compile_program(f'{TOP}Circuit A\n{{\nRemove(1, a);\n{body}\n}}\n')['prints']]
+
+
+def test_memory():
+    fire = 'At(WakeUp) { Fire(m); }'
+    check(compiled(in_circuit('Memory m = Remember(16);\n' + fire)) == 'pulse 1\ncircuit A\nremember 16\nend\n', 'the compiled memory')
+    check('remember 32\n' in compiled(in_circuit('At(WakeUp) { Fire(Remember()); }')), 'without the number')
+    for body, part in (('Fire(m);', 'only works inside At(WakeUp)'), (fire + fire, 'already fires a memory'), (fire + 'At(Always) { Scale(Shared(1), 0.5f); }', 'has nothing else'),
+                       (fire + 'Keep({ "a" });', 'has nothing else'), ('At(WakeUp) { Fire(m); Scale(Shared(1), 0.5f); }', 'cannot be inside At(WakeUp)'),
+                       ('At(WakeUp, Last(2)) { Fire(m); }', 'takes no time'), ('', 'changes nothing'), ('Memory n = Remember(257);' + fire, 'from 4 to 256 places'),
+                       ('At(WakeUp) { Fire(32); }', 'write Remember(32)'), ('At(WakeUp) { }', 'changes nothing')):
+        said = list_errors(in_circuit('Memory m = Remember();\n' + body))
+        check(part in said, f'{body}: wanted "{part}", came "{said}"')
+    check('only circuit of its program' in list_errors(in_circuit('At(WakeUp) { Fire(Remember()); }') + 'Circuit B { At(Always) { Scale(Shared(1), 0.5f); } }'), 'a memory beside another circuit')
 
 
 def test_directions():
@@ -465,6 +485,7 @@ if __name__ == '__main__':
     test_questions(target)
     test_errors()
     test_weights()
+    test_memory()
     test_directions()
     test_rules()
     test_rule_errors()
