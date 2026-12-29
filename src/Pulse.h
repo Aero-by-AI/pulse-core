@@ -82,6 +82,7 @@ namespace Pulse
 	// A change of the weights themselves, in the memory: the file of the model is never written.
 	//	no `read`:  W = W - strength * up (up^T W)     takes a direction out of what the layer writes; below 0, reinforces it
 	//	with it:    W = W + strength * up^T read       adds something new
+	//	with `from`: W = W + strength * up (from^T W)   a route: what the layer writes along `from` also goes out along `up`
 	struct Distortion
 	{
 		uint32_t layer = 0;
@@ -90,6 +91,7 @@ namespace Pulse
 		uint32_t rank = 1;
 		std::vector<float> up;   // [rank][hidden]
 		std::vector<float> read; // [rank][columns of the matrix]
+		std::vector<float> from; // [rank][hidden], never with `read`.
 	};
 
 	struct Circuit
@@ -162,6 +164,21 @@ namespace Pulse
 
 	inline void Reinforce(Circuit& circuit, uint32_t layer, const std::vector<float>& direction, float strength = 1) { Remove(circuit, layer, direction, -strength); }
 
+	// Both directions are made of size 1. What was written along `from` stays: with Remove after it, all of it changes sides.
+	inline void Route(Circuit& circuit, uint32_t layer, const std::vector<float>& from, const std::vector<float>& to, float strength = 1)
+	{
+		Distortion d = { layer, MATRIX_ALL, strength, 1, to, {}, from };
+		for (std::vector<float>* side : { &d.up, &d.from })
+		{
+			double size = 0;
+			for (float value : *side)
+				size += (double)value * value;
+			for (float& value : *side)
+				value = (float)(value / std::sqrt(size));
+		}
+		Distort(circuit, d);
+	}
+
 	// up: [rank][hidden], read: [rank][columns of the matrix].
 	inline void Add(Circuit& circuit, uint32_t layer, Matrix matrix, uint32_t rank, const std::vector<float>& up, const std::vector<float>& read, float strength = 1)
 	{
@@ -215,16 +232,22 @@ namespace Pulse
 		auto isNumber = [](float value) { return std::isfinite(value); };
 		if (!std::isfinite(d.strength) || d.strength == 0)
 			return "a distortion without strength";
-		if (d.rank == 0 || d.up.empty() || d.up.size() % d.rank || d.read.size() % d.rank)
+		if (d.rank == 0 || d.up.empty() || d.up.size() % d.rank || d.read.size() % d.rank || (!d.from.empty() && (!d.read.empty() || d.from.size() != d.up.size())))
 			return "a distortion with the wrong size";
-		if (!std::all_of(d.up.begin(), d.up.end(), isNumber) || !std::all_of(d.read.begin(), d.read.end(), isNumber))
+		if (!std::all_of(d.up.begin(), d.up.end(), isNumber) || !std::all_of(d.read.begin(), d.read.end(), isNumber) || !std::all_of(d.from.begin(), d.from.end(), isNumber))
 			return "a distortion with something that is not a number";
 		if (!d.read.empty())
 			return d.matrix == MATRIX_ALL ? "a distortion that adds needs one matrix" : nullptr;
-		double size = 0;
-		for (float value : d.up)
-			size += (double)value * value;
-		return d.rank != 1 || std::fabs(size - 1) > 1e-3 ? "a direction to remove has to have size 1" : nullptr;
+		auto isUnit = [](const std::vector<float>& direction)
+		{
+			double size = 0;
+			for (float value : direction)
+				size += (double)value * value;
+			return std::fabs(size - 1) <= 1e-3;
+		};
+		if (!d.from.empty() && (d.rank != 1 || !isUnit(d.up) || !isUnit(d.from)))
+			return "the two directions of a route have to have size 1";
+		return d.rank != 1 || !isUnit(d.up) ? "a direction to remove has to have size 1" : nullptr;
 	}
 
 	// The rules of the compiler, for a circuit written in C++.
@@ -339,7 +362,7 @@ namespace Pulse
 		for (const Action& action : circuit.always)
 			out += "always " + WritePiece(action.piece) + " " + WriteShort(action.strength) + "\n";
 		for (const Distortion& d : circuit.distortions)
-			out += (d.read.empty() ? "remove " : "add ") + std::to_string(d.layer) + " " + MATRIX_NAMES[d.matrix] + " " + WriteShort(d.strength) + " " + std::to_string(d.rank) + " " + WriteBits(d.up) + (d.read.empty() ? "" : " " + WriteBits(d.read)) + "\n";
+			out += (!d.from.empty() ? "route " : d.read.empty() ? "remove " : "add ") + std::to_string(d.layer) + " " + MATRIX_NAMES[d.matrix] + " " + WriteShort(d.strength) + " " + std::to_string(d.rank) + " " + WriteBits(d.up) + (d.read.empty() ? "" : " " + WriteBits(d.read)) + (d.from.empty() ? "" : " " + WriteBits(d.from)) + "\n";
 		for (const Proof& proof : circuit.proofs)
 		{
 			out += "prove " + proof.name + " " + std::to_string(proof.draws) + "\n";
@@ -386,10 +409,10 @@ namespace Pulse
 		return (bool)words;
 	}
 
-	inline bool ReadDistortion(std::istringstream& words, bool adds, Distortion& d)
+	inline bool ReadDistortion(std::istringstream& words, const std::string& what, Distortion& d)
 	{
-		std::string matrix, up, read;
-		if (!(words >> d.layer >> matrix >> d.strength >> d.rank >> up) || !ReadBits(up, d.up) || (adds && (!(words >> read) || !ReadBits(read, d.read))))
+		std::string matrix, up, other;
+		if (!(words >> d.layer >> matrix >> d.strength >> d.rank >> up) || !ReadBits(up, d.up) || (what != "remove" && (!(words >> other) || !ReadBits(other, what == "add" ? d.read : d.from))))
 			return false;
 		for (int i = 0; i < 4; i++)
 			if (matrix == MATRIX_NAMES[i])
@@ -447,10 +470,10 @@ namespace Pulse
 				good = ReadAction(words, action);
 				read.back().always.push_back(action);
 			}
-			else if ((what == "remove" || what == "add") && open)
+			else if ((what == "remove" || what == "add" || what == "route") && open)
 			{
 				Distortion distortion;
-				good = ReadDistortion(words, what == "add", distortion);
+				good = ReadDistortion(words, what, distortion);
 				read.back().distortions.push_back(distortion);
 			}
 			else if (what == "question" && open && !read.back().proofs.empty())
