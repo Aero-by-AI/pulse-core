@@ -1,0 +1,23 @@
+// Assembled from the trace d-fact1: 28 words read, seed 1000.
+// Word 88343 won over word 6503 by 3.42.
+// Measured: with these pieces off the distance goes to -5.73.
+Circuit DFact1
+{
+	Group key =
+	{
+		Expert(38, 125), // pushes +3.15, size 1.51
+		Shared(36),      // pushes +1.03, size 0.19
+		Expert(37, 188), // pushes +0.98, size 0.30
+		Expert(37, 131), // pushes +0.90, size 0.44
+		Shared(39),      // pushes +0.83, size 0.87
+		Expert(35, 174), // pushes +0.66, size 0.49
+		Expert(36, 78),  // pushes +0.51, size 0.40
+		Expert(39, 2),   // pushes +0.34, size 0.57
+	};
+
+	At(LastWord)
+	{
+		Scale(key, 0.0f);
+	}
+	Prove(key, Random(19));
+}

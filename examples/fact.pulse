@@ -1,0 +1,11 @@
+// Turns three pieces off on the last word, and proves that they are the ones that matter.
+Circuit Fact1
+{
+	Group key = { Expert(38, 125), Expert(37, 188), Shared(36) };
+
+	At(LastWord)
+	{
+		Scale(key, 0.0f);
+	}
+	Prove(key, Random(5));
+}

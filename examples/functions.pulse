@@ -1,0 +1,27 @@
+// A function, a constant and two groups, each one with its own proof.
+const float HALF = 0.5f;
+
+Group TakeHeads(Layer layer, int count)
+{
+	Group heads = {};
+	for (int i = 0; i < count; i++)
+	{
+		heads += Head(layer, i);
+	}
+	return heads;
+}
+
+Circuit TwoParts
+{
+	Group early = TakeHeads(3, 4);
+	Group late = TakeHeads(20, 4) + Shared(20);
+
+	At(LastWord)
+	{
+		Scale(early, HALF);
+		Scale(late, 0.0f);
+	}
+	Prove(early, Random(19));
+	Prove(late, Random(19));
+	Print("early:", early, "late:", late);
+}

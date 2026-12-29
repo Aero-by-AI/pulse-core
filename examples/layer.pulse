@@ -1,0 +1,12 @@
+// All the heads of one layer, at half strength.
+Circuit Layer3
+{
+	Group heads = {};
+	for (int i = 0; i < 16; i++)
+	{
+		heads += Head(3, i);
+	}
+
+	At(LastWord) { Scale(heads, 0.5f); }
+	Prove(heads, Random(19));
+}

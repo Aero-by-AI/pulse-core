@@ -1,0 +1,20 @@
+// The spelling of Canberra in Portuguese, "Camberra" or "Canberra", over several questions.
+// To compile it: --model MODEL.gguf, because the questions become the word numbers of that model.
+Samples spelling =
+{
+	"Qual cidade é a capital da Austrália?",
+	"Diga só o nome da capital da Austrália.",
+	"A capital da Austrália é qual cidade?",
+	"Em que cidade fica o parlamento da Austrália?"
+};
+Samples others = { "Quanto é 9 vezes 7?", "Qual é a capital da França?" };
+
+Circuit Spelling
+{
+	Group key = { Expert(38, 125), Shared(36) };
+
+	Between("Camb", "Can");
+	At(LastWord) { Scale(key, 0.0f); }
+	Prove(key, Random(19), spelling);
+	Keep(others);
+}
