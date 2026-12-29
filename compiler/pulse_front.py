@@ -8,8 +8,14 @@
         Prove(key, Random(5));
     }
 
-The whole program runs here, at compile time. What is left of a circuit is a list of pieces with their strength, each one under a
-proof. A piece changed without a proof does not compile.
+A circuit can hold four kinds of things:
+
+    Remove, Reinforce                   distort the weights of a layer while the circuit is in
+    At(Always) { Scale(...); }          pieces changed in every word
+    At(LastWord) { Scale(...); }        pieces changed on the last word of the text, each one under a proof
+    When(...) { }, At(FirstWord) { }    rules, decided in each word while the model answers
+
+The whole program runs here, at compile time. What is left is a list with nothing to calculate.
 
 Four steps: split_source (text -> tokens), Reader (tokens -> tree), Checker (types, without running) and Runner (plan).
 Only the standard library is used, and no model is needed, except to turn questions into numbers: see write_circuits."""
@@ -20,14 +26,20 @@ import struct
 import sys
 from collections import namedtuple
 
+from directions import write_bits
+
 MAX_STEPS = 200_000        # loop turns + calls
 MAX_DEPTH = 200            # function inside function
 MAX_ERRORS = 20
 MAX_TEXT = 20_000          # letters in a text put together
 MIN_DRAWS, MAX_DRAWS = 5, 1000
 MIN_QUESTIONS, MAX_KEPT_WORDS = 4, 200
+MAX_DISTORTION = 3         # strength of Remove and Reinforce
+MAX_RULE_WORDS = 100_000   # in Wait, Last and Fade
 
 Piece = namedtuple('Piece', 'kind layer index')
+Line = namedtuple('Line', 'base gain signal')                           # base + gain * signal; signal: (layer, ((region, weight), ...)) or None
+Limit = namedtuple('Limit', 'signal above value')
 
 
 class SourceError(Exception):
@@ -45,8 +57,8 @@ def find_similar(name, options):
 
 # ---------------------------------------------------------------- tokens
 
-TYPES = ('int', 'float', 'bool', 'Text', 'Layer', 'Samples', 'Table', 'Row', 'Piece', 'Group')
-RESERVED = set(TYPES) | {'void', 'const', 'if', 'else', 'for', 'while', 'return', 'true', 'false', 'Circuit', 'At', 'LastWord'}
+TYPES = ('int', 'float', 'bool', 'Text', 'Layer', 'Samples', 'Table', 'Row', 'Piece', 'Group', 'Concept', 'Signal', 'Limit')
+RESERVED = set(TYPES) | {'void', 'const', 'if', 'else', 'for', 'while', 'return', 'true', 'false', 'Circuit', 'At', 'When', 'LastWord', 'FirstWord', 'Always'}
 FROM_OTHERS = {'string': 'Text', 'char': 'Text', 'double': 'float', 'long': 'int', 'boolean': 'bool'}   # habits from other languages
 
 Token = namedtuple('Token', 'kind value line column raw')               # kind: name, reserved, int, float, text, sign, end
@@ -141,6 +153,7 @@ class Node:
 
 LEVEL = {'||': 1, '&&': 2, '==': 3, '!=': 3, '<': 4, '<=': 4, '>': 4, '>=': 4, '+': 5, '-': 5, '*': 6, '/': 6, '%': 6}
 ASSIGN = ('=', '+=', '-=', '*=', '/=')
+TIMES = ('Wait', 'Last', 'Fade', 'Once', 'ToTheEnd')                    # of a rule; the last two take no number
 
 
 class Reader:
@@ -331,6 +344,9 @@ class Reader:
             self.fail('a Circuit goes outside the functions and the other circuits')
         if self.accept('At'):
             return self.read_moment(t)
+        if self.accept('When'):
+            self.expect('(')
+            return self.read_rule(t, self.read_expression())
         if self.accept(';'):
             return None
         if self.sees('{'):
@@ -358,10 +374,36 @@ class Reader:
 
     def read_moment(self, at):
         self.expect('(')
-        if not self.accept('LastWord'):
-            self.fail(f'At expected LastWord but found {self.show()}', 'LastWord is the only moment for now')
+        if self.accept('FirstWord'):
+            return self.read_rule(at, None)
+        name = self.now.value
+        if not self.accept('LastWord') and not self.accept('Always'):
+            self.fail(f'At expected LastWord, FirstWord or Always but found {self.show()}',
+                      'LastWord: only the last word of the text; FirstWord: from the first word of the answer; Always: every word while the circuit is in')
         self.expect(')')
-        return Node('moment', at, body=self.read_body())
+        return Node('moment', at, when=name, body=self.read_body())
+
+    def read_rule(self, at, condition):
+        """after the condition of When, or after At(FirstWord: the times and the body"""
+        times = {}
+        while self.accept(','):
+            self.read_time(times)
+        self.close_condition()
+        return Node('rule', at, condition=condition, times=times, body=self.read_body())
+
+    def read_time(self, times):
+        t = self.now
+        if t.kind != 'name' or t.value not in TIMES:
+            self.fail(f'expected a time but found {self.show()}', 'Wait(2), Last(8), Fade(4), Once or ToTheEnd')
+        self.step()
+        if t.value in times:
+            self.fail(f'{t.value} is twice here', where=t)
+        value = None
+        if t.value not in ('Once', 'ToTheEnd'):
+            self.expect('(')
+            value = self.read_expression()
+            self.expect(')')
+        times[t.value] = t, value
 
     def read_declaration(self):
         const = self.accept('const')
@@ -475,8 +517,19 @@ WORDS = {
     'Prove': ('void', [('Group', 'pieces'), ('Control', 'against'), ('Samples', 'questions')], 2),
     'Between': ('void', [('Text', 'word'), ('Text', 'other')], 2),
     'Keep': ('void', [('Samples', 'questions'), ('int', 'words')], 1),
+    'Region': ('Concept', [('Text', 'name')], 1),
+    'Remove': ('void', [('Layer', 'layer'), ('Concept', 'concept'), ('float', 'strength')], 2),
+    'Reinforce': ('void', [('Layer', 'layer'), ('Concept', 'concept'), ('float', 'strength')], 2),
+    'Along': ('Signal', [('Layer', 'layer'), ('Concept', 'concept')], 2),
+    'Push': ('void', [('Layer', 'layer'), ('Concept', 'concept'), ('float', 'strength')], 3),
+    'Skip': ('void', [('Layer', 'layer')], 1),
+    'EndThinking': ('void', [], 0),
+    'EndAnswer': ('void', [], 0),
     'Print': ('void', None, 0),
 }
+STEADY_WORDS = ('Prove', 'Between', 'Keep', 'Remove', 'Reinforce')      # in a circuit, never in a rule
+RULE_WORDS = ('Push', 'Skip', 'EndThinking', 'EndAnswer')               # only in a rule
+CIRCUIT_WORDS = ('Scale', *STEADY_WORDS, *RULE_WORDS)
 
 
 # ---------------------------------------------------------------- types
@@ -489,7 +542,13 @@ def get_result_type(op, a, b):
     """type of `a op b`, or None if there is no such operation"""
     if op == '+' and a in ('Group', 'Piece') and b in ('Group', 'Piece'):
         return 'Group'
+    if a == b == 'Limit':
+        return 'Limit' if op == '&&' else None
     numbers = a in NUMBERS and b in NUMBERS
+    if (a == 'Signal' and b in NUMBERS) or (b == 'Signal' and a in NUMBERS):
+        if op in ('+', '-', '*') or op == '/' and a == 'Signal':
+            return 'Signal'
+        return 'Limit' if op in ('<', '>') else None
     if op in ('&&', '||'):
         return 'bool' if a == b == 'bool' else None
     if op in ('==', '!='):
@@ -502,10 +561,22 @@ def get_result_type(op, a, b):
         return 'int'
     if op == '+' and 'Text' in (a, b) and all(x == 'Text' or x in NUMBERS for x in (a, b)):
         return 'Text'
+    if op in ('+', '-') and a == b == 'Concept' or op in ('*', '/') and a == 'Concept' and b in NUMBERS or op == '*' and a in NUMBERS and b == 'Concept':
+        return 'Concept'
     return None
 
 
-def hint_operation(op):
+def hint_operation(op, a, b):
+    if a == b == 'Limit':
+        return 'write one When for each side' if op == '||' else ''
+    if a == b == 'Signal':
+        return 'a rule looks at one signal at a time: compare each one with a number and join them with &&'
+    if 'Signal' in (a, b) and op in ('<=', '>=', '==', '!='):
+        return 'a signal is compared with < or >'
+    if {a, b} == {'Limit', 'bool'}:
+        return 'a comparison with a Signal is decided in each word, so it only joins others of the same kind'
+    if 'Concept' in (a, b):
+        return 'concepts can be added, subtracted and multiplied or divided by a number'
     if op == '%':
         return '% works on whole numbers'
     if op in ('&&', '||'):
@@ -519,6 +590,8 @@ def hint_type(found, wanted):
         return 'write Random(5)'
     if wanted == 'Group':
         return 'write { Expert(3, 7), Head(4, 1) }'
+    if wanted == 'Concept' and found == 'Text':
+        return 'write Region("...")'
     if wanted in ('int', 'Layer') and found == 'float':
         return f'{wanted} is a whole number'
     if wanted == 'float' and found == 'Layer':
@@ -629,6 +702,17 @@ class Checker:
 
     check_moment = check_block
 
+    def check_rule(self, node):
+        if node.condition is not None:
+            t = self.get_type(node.condition)
+            if t not in (None, 'Limit'):
+                self.note(node.condition, f'When expected a comparison with a Signal but found {t}',
+                          'compare it, like x > 0.3f' if t == 'Signal' else 'write Signal x = Along(21, concept); and When(x > 0.3f)')
+        for name, (_, value) in node.times.items():
+            if value is not None:
+                self.fit(value, 'int', name)
+        self.check_inside(node.body)
+
     def check_declare(self, node):
         self.fit(node.value, node.holds, f"'{node.name}'", braces=True)
         self.declare(node, node.name, node.holds, node.const)
@@ -659,7 +743,8 @@ class Checker:
     def check_condition(self, condition, word):
         t = self.get_type(condition)
         if t not in (None, 'bool'):
-            self.note(condition, f"'{word}' expected a bool but found {t}", 'compare it, like x > 0' if t in NUMBERS else '')
+            self.note(condition, f"'{word}' expected a bool but found {t}", 'compare it, like x > 0' if t in NUMBERS else
+                      'it is decided in each word of the answer: write When(...) { ... }' if t == 'Limit' else '')
 
     def check_if(self, node):
         self.check_condition(node.condition, 'if')
@@ -692,13 +777,14 @@ class Checker:
         self.scopes.pop()
 
     # ---- expressions
-    def fit(self, node, wanted, where, braces=False):
-        """checks that the expression goes where `wanted` is expected and notes the conversion. braces: { ... } may come here"""
+    def fit(self, node, wanted, where, braces=False, follows=False):
+        """checks that the expression goes where `wanted` is expected and notes the conversion. braces: { ... } may come here;
+        follows: so may a Signal, for a strength that follows it"""
         if node.kind == 'braces' and braces:
             self.check_braces(node, wanted)
             return
         t = self.get_type(node)
-        if t is None or t == wanted or {t, wanted} == {'int', 'Layer'}:
+        if t is None or t == wanted or {t, wanted} == {'int', 'Layer'} or follows and t == 'Signal':
             return
         if (t, wanted) == ('int', 'float'):
             node.widen = True
@@ -766,10 +852,13 @@ class Checker:
         t = self.get_type(node.a)
         if t is None:
             return None
-        if node.op == '!' and t == 'bool' or node.op == '-' and t == 'float':
+        if node.op == '!' and t == 'bool' or node.op == '-' and t in ('float', 'Concept', 'Signal'):
             return t
         if node.op == '-' and t in NUMBERS:
             return 'int'
+        if t == 'Limit':
+            self.note(node, f"'{node.op}' does not work on a comparison with a Signal", 'turn it around: < in the place of >' if node.op == '!' else '')
+            return None
         self.note(node, f"'{node.op}' does not work on {t}")
 
     def type_item(self, node):
@@ -786,7 +875,7 @@ class Checker:
             return None
         t = get_result_type(node.op, a, b)
         if t is None:
-            self.note(node, f"'{node.op}' does not work between {a} and {b}", hint_operation(node.op))
+            self.note(node, f"'{node.op}' does not work between {a} and {b}", hint_operation(node.op, a, b))
         return t
 
     def type_call(self, node):
@@ -819,7 +908,7 @@ class Checker:
             self.note(node, f"'{node.name}' takes {count} value{'' if count == '1' else 's'} but got {len(node.args)}",
                       f'{node.name}({", ".join(f"{t} {n}" for t, n in params)})')
         for a, (t, n) in zip(node.args, params):
-            self.fit(a, t, f"'{n}' of {node.name}", braces=True)
+            self.fit(a, t, f"'{n}' of {node.name}", braces=True, follows=n == 'strength' and node.name in ('Scale', 'Push'))
         return gives
 
 
@@ -827,6 +916,26 @@ class Checker:
 
 def write_piece(p):
     return f'Shared({p.layer})' if p.kind == 'shared' else f'{p.kind.capitalize()}({p.layer}, {p.index})'
+
+
+def add_concepts(a, b, times=1.0):
+    """a + times * b, two concepts {region: weight}; what comes to zero leaves"""
+    out = dict(a)
+    for region, weight in b.items():
+        out[region] = out.get(region, 0.0) + times * weight
+    return {region: weight for region, weight in out.items() if abs(weight) > 1e-12}
+
+
+def write_concept(concept):
+    out = ''
+    for region, weight in concept.items():
+        out += (' - ' if weight < 0 else ' + ') if out else '-' if weight < 0 else ''
+        out += f'{abs(weight):g}*{region}'
+    return out or '0'
+
+
+def write_signal(signal):
+    return f'Along({signal[0]}, {write_concept(dict(signal[1]))})'
 
 
 def write_value(v, t):
@@ -843,6 +952,12 @@ def write_value(v, t):
         return write_piece(v)
     if t == 'Group':
         return '{ ' + ', '.join(map(write_piece, v)) + ' }'
+    if t == 'Concept':
+        return write_concept(v)
+    if t == 'Signal':
+        return f'{v.base:g} + {v.gain:g} * {write_signal(v.signal)}'
+    if t == 'Limit':
+        return ' && '.join(f"{write_signal(x.signal)} {'>' if x.above else '<'} {x.value:g}" for x in v)
     return f'Random({v})' if t == 'Control' else repr(v)
 
 
@@ -854,15 +969,16 @@ COMPARE = {'==': lambda a, b: a == b, '!=': lambda a, b: a != b, '<': lambda a, 
 
 class Runner:
     """Runs a checked program and puts the plan together. A statement gives None, or (value,) when it passed by a return.
-    Values: Samples, Row, Table and Group are tuples, Control is the number of draws."""
+    Values: Samples, Row, Table and Group are tuples, Control is the number of draws, Concept is {region: weight}, Signal is a Line
+    and Limit is a tuple of them. regions: the names that exist, or None if they are not known."""
 
-    def __init__(self, program):
-        self.program = program
+    def __init__(self, program, regions=None):
+        self.program, self.regions = program, regions
         self.functions = {f.name: f for f in program['functions']}
         self.globals = {}
         self.scopes = [self.globals]
         self.steps = self.depth = 0
-        self.circuit, self.moment = None, False
+        self.circuit, self.moment, self.rule = None, None, None         # moment: LastWord or Always
         self.plan = {'circuits': [], 'prints': []}
 
     @staticmethod
@@ -877,14 +993,18 @@ class Runner:
         return self.plan
 
     def run_circuit(self, node):
-        self.circuit = {'changes': {}, 'proofs': [], 'between': None, 'keep': []}
+        self.circuit = {'changes': {}, 'always': {}, 'distortions': [], 'rules': [], 'proofs': [], 'between': None, 'keep': []}
         self.scopes = [self.globals, {}]
         self.run_statements(node.body)
-        changes, under = self.circuit['changes'], {}
-        if not changes:
+        changes, always, rules, under = self.circuit['changes'], self.circuit['always'], self.circuit['rules'], {}
+        if not (changes or always or rules or self.circuit['distortions']):
             self.fail(node, f"the circuit '{node.name}' changes nothing", 'write At(LastWord) { Scale(..., 0.0f); }')
         for proof in self.circuit['proofs']:
             for p in proof['pieces']:
+                if p in always:
+                    self.fail(proof['node'], f'{write_piece(p)} is changed At(Always) and a proof is only of the last word', 'use Keep to see what else it changes')
+                if p not in changes and any(p in rule['scales'] for rule in rules):
+                    self.fail(proof['node'], 'a proof is only of what changes At(LastWord)', 'use Keep to see what else a rule changes')
                 if p not in changes:
                     self.fail(proof['node'], f'{write_piece(p)} is proved here but the circuit does not change it')
                 if p in under:
@@ -893,6 +1013,10 @@ class Runner:
         for p, (_, where) in changes.items():
             if p not in under:
                 self.fail(where, f'{write_piece(p)} is changed but never proved', 'add Prove(..., Random(5))')
+        for rule in rules:
+            for p, (_, where) in rule['scales'].items():
+                if p in changes:
+                    self.fail(where, f'{write_piece(p)} is also changed At(LastWord), and its proof would not count this rule', 'use one of the two')
         for proof in self.circuit['proofs'][1:]:
             if bool(proof['questions']) != bool(self.circuit['proofs'][0]['questions']):
                 self.fail(proof['node'], 'either all the proofs of a circuit have questions or none has')
@@ -902,6 +1026,7 @@ class Runner:
                     self.fail(where, f"'{q}' is also a question of the proof on line {proof['node'].line}", 'keep the answers of other questions')
         self.plan['circuits'].append({
             'name': node.name, 'line': node.line, 'between': self.circuit['between'], 'keep': [k[:2] for k in self.circuit['keep']],
+            'always': [(p, strength) for p, (strength, _) in always.items()], 'distortions': self.circuit['distortions'], 'rules': rules,
             'proofs': [{'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], 'actions': [(p, changes[p][0]) for p in f['pieces']]}
                        for f in self.circuit['proofs']]})
         self.circuit = None
@@ -942,12 +1067,57 @@ class Runner:
     def run_moment(self, node):
         if not self.circuit:
             self.fail(node, 'At only works inside a Circuit')
+        if self.rule:
+            self.fail(node, f"At cannot be inside {self.rule['word']}")
         if self.moment:
             self.fail(node, 'this At is already inside another one')
-        self.moment = True
+        self.moment = node.when
         r = self.run_inside(node.body)
-        self.moment = False
+        self.moment = None
         return r
+
+    def run_rule(self, node):
+        word = 'At(FirstWord)' if node.condition is None else 'When'
+        if not self.circuit:
+            self.fail(node, f'{word} only works inside a Circuit', 'write Circuit Name { ... }')
+        if self.moment or self.rule:
+            self.fail(node, f'{word} cannot be inside another moment', 'join the conditions with &&' if self.rule and node.condition is not None else '')
+        when = () if node.condition is None else self.join_limits(node, self.get(node.condition))
+        self.rule = rule = {**self.read_times(node), 'word': word, 'line': node.line, 'when': when, 'scales': {}, 'pushes': [], 'skips': [], 'stop': None}
+        r = self.run_inside(node.body)
+        self.rule = None
+        if not (rule['scales'] or rule['pushes'] or rule['skips'] or rule['stop']):
+            self.fail(node, f'this {word} changes nothing', 'write Scale, Push, Skip, EndThinking or EndAnswer inside it')
+        self.circuit['rules'].append(rule)
+        return r
+
+    def read_times(self, node):
+        times, got = node.times, {}
+        for name, (where, value) in times.items():
+            if value is None:
+                continue
+            got[name] = n = self.get(value)
+            least = 0 if name == 'Wait' else 1
+            if not least <= n <= MAX_RULE_WORDS:
+                self.fail(where, f'{name} takes from {least} to {MAX_RULE_WORDS} words, not {n}')
+        for name in ('Last', 'Fade'):
+            if name in times and 'ToTheEnd' in times:
+                self.fail(times['ToTheEnd'][0], f'ToTheEnd and {name} do not go together')
+        if 'Once' in times and node.condition is None:
+            self.fail(times['Once'][0], 'At(FirstWord) already happens only once')
+        to_the_end = 'ToTheEnd' in times or node.condition is None and not got.keys() & {'Last', 'Fade'}
+        return {'wait': got.get('Wait', 0), 'last': 0 if to_the_end else got.get('Last', 1), 'fade': got.get('Fade', 0), 'once': 'Once' in times}
+
+    def join_limits(self, node, limits):
+        """a signal goes from -1 to 1: refuses what never happens and what always does"""
+        for signal in dict.fromkeys(x.signal for x in limits):
+            low = max([x.value for x in limits if x.signal == signal and x.above], default=-math.inf)
+            high = min([x.value for x in limits if x.signal == signal and not x.above], default=math.inf)
+            if low >= 1 or high <= -1 or low >= high:
+                self.fail(node.condition, 'this never happens', f'{write_signal(signal)} goes from -1 to 1')
+            if low < -1 and high > 1:
+                self.fail(node.condition, 'this always happens', 'At(FirstWord) { ... } is from the first word to the end')
+        return limits
 
     def run_declare(self, node):
         self.scopes[-1][node.name] = self.get(node.value)
@@ -1031,6 +1201,10 @@ class Runner:
 
     def get_unary(self, node):
         a = self.get(node.a)
+        if node.type == 'Concept':
+            return add_concepts({}, a, -1.0)
+        if node.type == 'Signal':
+            return Line(-a.base, -a.gain, a.signal)
         return not a if node.op == '!' else -a
 
     def get_item(self, node):
@@ -1042,6 +1216,8 @@ class Runner:
     def get_binary(self, node):
         op = node.op
         a = self.get(node.a)
+        if node.type == 'Limit':
+            return a + self.get(node.b) if op == '&&' else self.make_limit(node, a, self.get(node.b))
         if op in ('&&', '||'):
             return self.get(node.b) if a == (op == '&&') else a
         b = self.get(node.b)
@@ -1057,7 +1233,50 @@ class Runner:
             if len(s) > MAX_TEXT:
                 self.fail(node, f'this text grew past {MAX_TEXT} letters')
             return s
+        if node.type == 'Concept':
+            return self.mix_concepts(node, a, b)
+        if node.type == 'Signal':
+            return self.move_signal(node, a, b)
         return self.refuse_too_big(node, self.calculate(op, a, b, node.type))
+
+    def mix_concepts(self, node, a, b):
+        if node.op in ('+', '-'):
+            made = add_concepts(a, b, 1.0 if node.op == '+' else -1.0)
+        elif node.op == '/':
+            made = add_concepts({}, {region: weight / b for region, weight in a.items()})
+        else:
+            made = add_concepts({}, a, b) if isinstance(a, dict) else add_concepts({}, b, a)
+        for weight in made.values():
+            self.refuse_too_big(node, weight)
+        return made
+
+    def move_signal(self, node, a, b):
+        """a Signal and a number"""
+        if node.op == '/':
+            made = Line(a.base / b, a.gain / b, a.signal)
+        elif node.op == '*':
+            line, number = (a, b) if isinstance(a, Line) else (b, a)
+            made = Line(line.base * number, line.gain * number, line.signal)
+        elif isinstance(a, Line):
+            made = a._replace(base=a.base + b if node.op == '+' else a.base - b)
+        else:
+            made = b._replace(base=a + b.base) if node.op == '+' else Line(a - b.base, -b.gain, b.signal)
+        self.refuse_too_big(node, float(made.base)), self.refuse_too_big(node, float(made.gain))
+        return made
+
+    def make_limit(self, node, a, b):
+        """a comparison, turned into the signal alone against one number"""
+        line, number, above = (a, b, node.op == '>') if isinstance(a, Line) else (b, a, node.op == '<')
+        if line.gain == 0:
+            self.fail(node, 'nothing is left of the signal here')
+        return Limit(line.signal, above == (line.gain > 0), self.keep_single(node, (number - line.base) / line.gain)),
+
+    def keep_single(self, node, value, what='number'):
+        """as the engine keeps it, in 32 bits"""
+        try:
+            return struct.unpack('f', struct.pack('f', value))[0]
+        except OverflowError:
+            self.fail(node, f'this {what} is too big')
 
     @staticmethod
     def calculate(op, a, b, t):
@@ -1078,8 +1297,12 @@ class Runner:
         return v
 
     def get_call(self, node):
-        if not self.circuit and node.name in ('Scale', 'Prove', 'Between', 'Keep'):
+        if not self.circuit and node.name in CIRCUIT_WORDS:
             self.fail(node, f"'{node.name}' only works inside a Circuit", 'write Circuit Name { ... }')
+        if self.rule and node.name in STEADY_WORDS:
+            self.fail(node, f"{node.name} goes outside {self.rule['word']}")
+        if not self.rule and node.name in RULE_WORDS:
+            self.fail(node, f'{node.name} only works inside When or At(FirstWord)', f'write At(FirstWord) {{ {node.name}(...); }}')
         values = [self.get(a) for a in node.args]
         if node.name in WORDS:
             return getattr(self, 'do_' + node.name)(node, *values)
@@ -1103,21 +1326,89 @@ class Runner:
         return draws
 
     def do_Scale(self, node, pieces, strength):
-        if not self.moment:
+        if not self.moment and not self.rule:
             self.fail(node, 'Scale needs a moment', 'write At(LastWord) { Scale(...); }')
         if not pieces:
             self.fail(node.args[0], 'this Group is empty')
-        try:
-            strength = struct.unpack('f', struct.pack('f', strength))[0]  # what the engine will use
-        except OverflowError:
-            self.fail(node.args[1], 'this strength is too big')
-        if strength == 1:
+        if isinstance(strength, Line) and not self.rule:
+            self.fail(node.args[1], 'a strength that follows a Signal needs When or At(FirstWord)', 'write At(FirstWord) { Scale(...); }')
+        line = self.read_strength(node.args[1], strength)
+        if line.base == 1 and not line.gain:
             self.fail(node.args[1], 'strength 1 leaves the pieces as they are', '0 turns them off, 2 doubles them')
+        places = (self.rule['scales'],) if self.rule else (self.circuit['changes'], self.circuit['always'])
         for p in pieces:
-            if p in self.circuit['changes']:
-                self.fail(node, f"{write_piece(p)} was already changed on line {self.circuit['changes'][p][1].line}")
-            self.circuit['changes'][p] = strength, node
+            for place in places:
+                if p in place:
+                    self.fail(node, f'{write_piece(p)} was already changed on line {place[p][1].line}')
+            places[self.moment == 'Always'][p] = line if self.rule else line.base, node
 
+    def read_strength(self, node, strength):
+        line = strength if isinstance(strength, Line) else Line(strength, 0.0, None)
+        gain = self.keep_single(node, line.gain, 'strength')
+        return Line(self.keep_single(node, line.base, 'strength'), gain, line.signal if gain else None)
+
+    # ---- directions
+    def do_Region(self, node, name):
+        name = name.strip()
+        if not name:
+            self.fail(node.args[0], 'the name of a Region cannot be empty')
+        if self.regions is not None and name not in self.regions:
+            near = find_similar(name, self.regions)
+            self.fail(node.args[0], f'there is no region "{name}"', f'did you mean "{near}"?' if near else 'measured: ' + ', '.join(self.regions[:12]) if self.regions else 'the folder has no .npy or .npz')
+        return {name: 1.0}
+
+    def read_direction(self, node, layer, concept):
+        if layer < 0:
+            self.fail(node.args[0], f'layer {layer} does not exist', 'layers start at 0')
+        if not concept:
+            self.fail(node.args[1], 'this concept is empty: everything in it cancelled out')
+        return tuple(concept.items())
+
+    def distort(self, node, layer, concept, strength, side):
+        if self.moment:
+            self.fail(node, f'{node.name} goes outside At', 'it changes the weights, in every word while the circuit is in')
+        direction = self.read_direction(node, layer, concept)
+        strength = self.keep_single(node, strength, 'strength')
+        if not 0 < strength <= MAX_DISTORTION:
+            self.fail(node.args[2], f'strength {strength:g} is out of range', f'it goes from above 0 to {MAX_DISTORTION}; {node.name} already sets the side')
+        self.circuit['distortions'].append({'layer': layer, 'concept': direction, 'strength': side * strength, 'line': node.line})
+
+    def do_Remove(self, node, layer, concept, strength=1.0):
+        self.distort(node, layer, concept, strength, 1)
+
+    def do_Reinforce(self, node, layer, concept, strength=1.0):
+        self.distort(node, layer, concept, strength, -1)
+
+    def do_Along(self, node, layer, concept):
+        return Line(0.0, 1.0, (layer, self.read_direction(node, layer, concept)))
+
+    # ---- only in rules
+    def do_Push(self, node, layer, concept, strength):
+        direction = self.read_direction(node, layer, concept)
+        line = self.read_strength(node.args[2], strength)
+        if not line.base and not line.gain:
+            self.fail(node.args[2], 'strength 0 pushes nothing')
+        self.rule['pushes'].append((layer, direction, line))
+
+    def do_Skip(self, node, layer):
+        if layer < 0:
+            self.fail(node.args[0], f'layer {layer} does not exist', 'layers start at 0')
+        if layer in self.rule['skips']:
+            self.fail(node, f'layer {layer} is already skipped here')
+        self.rule['skips'].append(layer)
+
+    def stop_writing(self, node, what):
+        if self.rule['stop']:
+            self.fail(node, f"this {self.rule['word']} already has a stop")
+        self.rule['stop'] = what
+
+    def do_EndThinking(self, node):
+        self.stop_writing(node, 'thinking')
+
+    def do_EndAnswer(self, node):
+        self.stop_writing(node, 'answer')
+
+    # ---- proofs
     def do_Prove(self, node, pieces, draws, questions=()):
         if self.moment:
             self.fail(node, 'Prove goes outside At')
@@ -1170,60 +1461,118 @@ def read_and_check(source):
     return program, sorted(errors, key=lambda e: (e.line, e.column))
 
 
-def check_program(source):
-    """(plan or None, [SourceError]), for a screen that shows all the errors"""
+def check_program(source, regions=None):
+    """(plan or None, [SourceError]), for a screen that shows all the errors. regions: the names that Region may take, or None"""
     if sys.getrecursionlimit() < 20_000:                                # 200 calls of the language take thousands of Python
         sys.setrecursionlimit(20_000)
     try:
         program, errors = read_and_check(source)
-        return (None, errors[:MAX_ERRORS]) if errors else (Runner(program).run(), [])
+        return (None, errors[:MAX_ERRORS]) if errors else (Runner(program, regions).run(), [])
     except SourceError as e:
         return None, [e]
     except RecursionError:
         return None, [SourceError(1, 1, 'the program is nested too deep', 'split it into smaller parts')]
 
 
-def compile_program(source):
+def compile_program(source, regions=None):
     """program -> plan. Raises SourceError, the first error.
     {'circuits': [{'name', 'line', 'between': (word, other, line) or None, 'keep': [(question, words)],
-                   'proofs': [{'name', 'draws', 'questions', 'actions': [(Piece, strength)]}]}],
+                   'always': [(Piece, strength)],
+                   'distortions': [{'layer', 'concept': ((region, weight), ...), 'strength', 'line'}],
+                   'proofs': [{'name', 'draws', 'questions', 'actions': [(Piece, strength)]}],
+                   'rules': [{'word', 'line', 'when': (Limit, ...), 'wait', 'last', 'fade', 'once',
+                              'scales': {Piece: (Line, node)}, 'pushes': [(layer, concept, Line)], 'skips': [layer], 'stop'}]}],
      'prints': [(line, text)]}"""
-    plan, errors = check_program(source)
+    plan, errors = check_program(source, regions)
     if errors:
         raise errors[0]
     return plan
 
 
+def list_strengths(rule):
+    return [x for x, _ in rule['scales'].values()] + [x for *_, x in rule['pushes']]
+
+
 def needs_words(plan):
     """does the compiled file depend on the vocabulary of a model?"""
-    return any(c['between'] or c['keep'] or any(p['questions'] for p in c['proofs']) for c in plan['circuits'])
+    return any(c['between'] or c['keep'] or any(p['questions'] for p in c['proofs']) or any(r['stop'] for r in c['rules']) for c in plan['circuits'])
 
 
-def write_circuits(plan, words=None):
-    """the compiled file that Pulse.h reads. words: needed only if needs_words(plan). It is the tokenizer of a model, an object with
+def needs_directions(plan):
+    """does the program use directions measured in a model?"""
+    return any(c['distortions'] or any(r['when'] or r['pushes'] or any(x.signal for x in list_strengths(r)) for r in c['rules']) for c in plan['circuits'])
+
+
+def write_target(p):
+    return f"{p.kind} {p.layer}{'' if p.kind == 'shared' else f' {p.index}'}"
+
+
+def write_direction(directions, layer, concept, line):
+    try:
+        return write_bits(directions.mix(dict(concept), layer))
+    except ValueError as e:
+        raise SourceError(line, 1, str(e))
+
+
+def write_between(between, words):
+    *two, line = between
+    cut = [words.cut(w) for w in two]
+    for w, numbers in zip(two, cut):
+        if len(numbers) != 1:
+            raise SourceError(line, 1, f"this model writes '{w}' in {len(numbers)} parts and Between compares one", f"the first part is '{words.read(numbers[:1])}'")
+    return f'between {cut[0][0]} {cut[1][0]}'
+
+
+def write_rules(rules, words, directions):
+    def write_strength(x):
+        return f'{x.base:.9g}' + (f' {x.gain:.9g} {signals[x.signal]}' if x.signal else '')
+
+    signals, lines = {}, []
+    for rule in rules:
+        for s in [x.signal for x in rule['when']] + [x.signal for x in list_strengths(rule) if x.signal]:
+            if s not in signals:
+                signals[s] = len(signals)
+                lines.append(f"signal {s[0]} {write_direction(directions, *s, rule['line'])}")
+    for rule in rules:
+        lines.append(f"rule {rule['wait']} {rule['last']} {rule['fade']} {'once' if rule['once'] else 'again'}")
+        lines += [f"when {signals[x.signal]} {'above' if x.above else 'below'} {x.value:.9g}" for x in rule['when']]
+        lines += [f'scale {write_target(p)} {write_strength(x)}' for p, (x, _) in rule['scales'].items()]
+        lines += [f"push {layer} {write_direction(directions, layer, concept, rule['line'])} {write_strength(x)}" for layer, concept, x in rule['pushes']]
+        lines += [f'skip {layer}' for layer in rule['skips']]
+        if rule['stop'] == 'thinking':
+            lines.append(' '.join(map(str, ['end_of thinking', *words.thinking, *words.cut('\n\n')])))
+        elif rule['stop']:
+            lines.append(f'end_of answer {words.stop}')
+    return lines
+
+
+def write_circuits(plan, words=None, directions=None):
+    """the compiled file that Pulse.h and Signals.h read.
+    directions: a directions.Directions, needed only if needs_directions(plan).
+    words: needed only if needs_words(plan). It is the tokenizer of a model, an object with
         cut(text) -> list of token numbers
         read(tokens) -> text
         ask(question) -> token numbers of the whole prompt, up to the last one before the answer
-        stop -> the token that ends an answer"""
+        stop -> the token that ends an answer
+        thinking -> the two tokens that open and close the thinking, only for EndThinking"""
     if words is None and needs_words(plan):
-        raise ValueError('this program has questions, Between or Keep: write_circuits needs the tokenizer of the model')
+        raise ValueError('this program has questions, Between, Keep or a stop: write_circuits needs the tokenizer of the model')
+    if directions is None and needs_directions(plan):
+        raise ValueError('this program has a Region: write_circuits needs the directions')
     lines = ['pulse 1']
     for c in plan['circuits']:
         lines.append(f"circuit {c['name']}")
         if c['between']:
-            *two, line = c['between']
-            cut = [words.cut(w) for w in two]
-            for w, numbers in zip(two, cut):
-                if len(numbers) != 1:
-                    raise SourceError(line, 1, f"this model writes '{w}' in {len(numbers)} parts and Between compares one", f"the first part is '{words.read(numbers[:1])}'")
-            lines.append(f'between {cut[0][0]} {cut[1][0]}')
-        if c['keep']:
+            lines.append(write_between(c['between'], words))
+        if c['keep'] or words and (c['always'] or c['distortions'] or c['rules']):
             lines.append(f'stop {words.stop}')
+        lines += [f'always {write_target(p)} {strength:.9g}' for p, strength in c['always']]
+        lines += [f"remove {d['layer']} all {d['strength']:.9g} 1 {write_direction(directions, d['layer'], d['concept'], d['line'])}" for d in c['distortions']]
         for proof in c['proofs']:
             lines.append(f"prove {proof['name']} {proof['draws']}")
-            for p, strength in proof['actions']:
-                lines.append(f"last_word {p.kind} {p.layer}{'' if p.kind == 'shared' else f' {p.index}'} {strength:.9g}")
+            lines += [f'last_word {write_target(p)} {strength:.9g}' for p, strength in proof['actions']]
             lines += [' '.join(map(str, ['question', *words.ask(q)])) for q in proof['questions']]
         lines += [' '.join(map(str, ['keep', count, *words.ask(q)])) for q, count in c['keep']]
+        lines += write_rules(c['rules'], words, directions)
         lines.append('end')
     return '\n'.join(lines) + '\n'
