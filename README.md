@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/banner.svg" alt="Pulse Core: a language for programming circuits inside a language model" width="100%"></p>
+<p align="center"><img src="docs/banner.svg" alt="Pulse Core: a language for programming synthetic circuits inside a language model" width="100%"></p>
 
 <p align="center">
 <img alt="status: experimental" src="https://img.shields.io/badge/status-experimental-ffa64d">
@@ -10,7 +10,7 @@
 
 **Pulse Core** is a small programming language, in the style of C++, for changing a language model directly. You write with names and arithmetic, and the compiler turns the program into what the model understands: distortions of its weights, changes in the strength of its pieces, and rules that act while it answers. It is like compiling to a binary, except that the processor is the model.
 
-The result is a **circuit**. It goes into the loaded model when you want, and it comes out when you want, leaving the weights as they were. The file of the model is never written.
+The result is a **synthetic circuit**. In the study of how models work, a circuit is a path that is already inside one and that somebody finds. This one is written by you: it goes into the loaded model when you want, and it comes out when you want, leaving the weights as they were. The file of the model is never written.
 
 ```cpp
 Concept wrong = Region("example");                  // a direction measured in the model
@@ -32,7 +32,7 @@ Circuit Guard
 > [!NOTE]
 > Here you can write, check and compile circuits. To **run** one on a model you need an engine, and there is no public one yet: ours is not in this repository. You can [connect your own](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
 
-[Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
+[Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [The memory circuit](#the-memory-circuit) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
 ## Why
 
@@ -48,12 +48,28 @@ A circuit can mix these four, in any order:
 
 | | Words | What changes | How to check it |
 | --- | --- | --- | --- |
-| **The weights** | `Remove`, `Reinforce` | The matrices of a layer that write into the model, while the circuit is in | `Keep` |
+| **The weights** | `Remove`, `Reinforce`, `Route` | The matrices of a layer that write into the model, while the circuit is in | `Keep` |
 | **The pieces, in every word** | `At(Always)` | The strength of heads and experts | `Keep` |
 | **The pieces, on the last word** | `At(LastWord)` | The same, only on the word that decides the answer | `Prove`, which is mandatory here, and `Keep` |
 | **Rules** | `When`, `At(FirstWord)` | What the model does in each word of the answer: pieces, pushes, layers left out, the end of the thinking or of the answer | `Keep` |
 
 `Keep` demands that the answers to other questions stay the same. Only `At(LastWord)` has a proof against random pieces: for the weights and for the rules there is none yet.
+
+## The memory circuit
+
+A memory circuit carries a conversation in the weights instead of in the context. The method is **rewiring**: the engine finds the small changes in the weights that make up for the conversation being gone, and saves them as a circuit.
+
+```cpp
+Circuit Talk
+{
+	Memory talk = Remember(32);
+	At(WakeUp) { Fire(talk); }
+}
+```
+
+When the model wakes, the circuit goes in, fires once and goes out, and the weights are again the ones of the file. What stays is what it left in 32 places of the context, and the conversation is not read again.
+
+Its weights come from a conversation, so the compiler only writes the request (`remember 32`), and the engine finishes it. That part is in our engine, not in this repository. The limits of what we measured are in [Where it stands](#where-it-stands).
 
 ## Try it
 
@@ -78,6 +94,7 @@ The tests also need no model: `python tests/test_language.py`.
 | `Concept x = Region("name")` | A direction measured in the model, one for each layer. Directions can be added and subtracted |
 | `Remove(layer, x, strength)` | The layer no longer writes along the direction. 1, or nothing, takes all of it out; 2 turns it around |
 | `Reinforce(layer, x, strength)` | The opposite: the layer writes more of it |
+| `Route(layer, x, y, strength)` | A new route: what the layer writes along `x` also goes out along `y` |
 | `At(Always) { }` | When: in every word, while the circuit is in |
 | `At(LastWord) { }` | When: on the last word of the text, the one that decides the next |
 | `Scale(group, strength)` | 0 turns off, 0.5 is half, 2 doubles, -1 inverts |
@@ -87,6 +104,8 @@ The tests also need no model: `python tests/test_language.py`.
 | `Push(layer, x, strength)` | In a rule: pushes the layer along the direction |
 | `Skip(layer)` | In a rule: the experts of the layer are not calculated |
 | `EndThinking()`, `EndAnswer()` | In a rule: closes the thinking, or the answer |
+| `Memory m = Remember(32)` | The memory of a conversation, in 32 places |
+| `At(WakeUp) { Fire(m); }` | When: once, as the model wakes. Then the circuit goes out |
 | `Prove(group, Random(n))` | Demands the proof, against `n` drawn groups |
 | `Prove(group, Random(n), questions)` | The same proof on each of 4 or more questions |
 | `Between("Camb", "Can")` | Measures the distance between these two words |
@@ -215,10 +234,12 @@ The rules (`When`, `At(FirstWord)`) have not run on a full model yet, only on ti
 
 | Part | State |
 | --- | --- |
-| The language and its compiler | Works, and is [here](compiler). 1,659 checks in [`tests`](tests) |
+| The language and its compiler | Works, and is [here](compiler). 1,682 checks in [`tests`](tests) |
 | The C++ libraries ([`Pulse.h`](src/Pulse.h) and [`Signals.h`](src/Signals.h)) | Work, and are here. Tested without a model ([`tests`](tests)) and, with our engine, on tiny models |
 | `At(LastWord)`, `Prove`, `Between` and `Keep` | Ran on the full model: the results above |
 | `Remove`, `Reinforce` | Ran on the full model: went in, changed the answer and came out clean. A correction was not shown yet |
+| `Route` | Tested only on tiny models. What it does to the answers of a full model was not measured |
+| The memory circuit | On the full model, with 3 short conversations of 117 to 139 tokens and 9 questions: 9 of 9 right, against 0 of 9 without it. The questions were close to the ones that the model had asked itself. Long conversations were not measured |
 | `At(Always)` | Tested only on tiny models |
 | Rules: `When`, `At(FirstWord)`, `Push`, `Skip` and the stops | Tested only on tiny models |
 | Engine | One, of our own, which is not public. It runs on the CPU |
