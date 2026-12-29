@@ -8,7 +8,7 @@
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
-**Pulse Core** is a small programming language, in the style of C++, for changing a language model directly. You write with names and arithmetic, and the compiler turns the program into what the model understands: distortions of its weights, changes in the strength of its pieces, and rules that act while it answers. It is like compiling to a binary, except that the processor is the model.
+**Pulse Core** is a small programming language, in the style of C++, for changing a language model directly. It is part of the tools of **Demiurge**. You write with names and arithmetic, and the compiler turns the program into what the model understands: distortions of its weights, changes in the strength of its pieces, and rules that act while it answers. It is like compiling to a binary, except that the processor is the model.
 
 The result is a **synthetic circuit**. In the study of how models work, a circuit is a path that is already inside one and that somebody finds. This one is written by you: it goes into the loaded model when you want, and it comes out when you want, leaving the weights as they were. The file of the model is never written.
 
@@ -30,7 +30,7 @@ Circuit Guard
 ```
 
 > [!NOTE]
-> Here you can write, check and compile circuits. To **run** one on a model you need an engine, and there is no public one yet: ours is not in this repository. You can [connect your own](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
+> Here you can write, check and compile circuits. To **run** one on a model, [connect an engine](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
 
 [Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [The memory circuit](#the-memory-circuit) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
@@ -69,7 +69,7 @@ Circuit Talk
 
 When the model wakes, the circuit goes in, fires once and goes out, and the weights are again the ones of the file. What stays is what it left in 32 places of the context, and the conversation is not read again.
 
-Its weights come from a conversation, so the compiler only writes the request (`remember 32`), and the engine finishes it. That part is in our engine, not in this repository. The limits of what we measured are in [Where it stands](#where-it-stands).
+Its weights come from a conversation, so the compiler only writes the request (`remember 32`), and Demiurge finishes it. The limits of what we measured are in [Where it stands](#where-it-stands).
 
 ## Try it
 
@@ -191,7 +191,7 @@ With `n` draws, a group that has nothing special passes by luck at most 1 time i
 
 ## Results on a real model
 
-All of them on [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), with our engine, on the CPU, on 28 December 2026.
+All of them on [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), with Demiurge, on the CPU, on 28 December 2026.
 
 ### Pieces off on the last word, one text
 
@@ -235,14 +235,14 @@ The rules (`When`, `At(FirstWord)`) have not run on a full model yet, only on ti
 | Part | State |
 | --- | --- |
 | The language and its compiler | Works, and is [here](compiler). 1,682 checks in [`tests`](tests) |
-| The C++ libraries ([`Pulse.h`](src/Pulse.h) and [`Signals.h`](src/Signals.h)) | Work, and are here. Tested without a model ([`tests`](tests)) and, with our engine, on tiny models |
+| The C++ libraries ([`Pulse.h`](src/Pulse.h) and [`Signals.h`](src/Signals.h)) | Work, and are here. Tested without a model ([`tests`](tests)) and, with Demiurge, on tiny models |
 | `At(LastWord)`, `Prove`, `Between` and `Keep` | Ran on the full model: the results above |
 | `Remove`, `Reinforce` | Ran on the full model: went in, changed the answer and came out clean. A correction was not shown yet |
 | `Route` | Tested only on tiny models. What it does to the answers of a full model was not measured |
 | The memory circuit | On the full model, with 3 short conversations of 117 to 139 tokens and 9 questions: 9 of 9 right, against 0 of 9 without it. The questions were close to the ones that the model had asked itself. Long conversations were not measured |
 | `At(Always)` | Tested only on tiny models |
 | Rules: `When`, `At(FirstWord)`, `Push`, `Skip` and the stops | Tested only on tiny models |
-| Engine | One, of our own, which is not public. It runs on the CPU |
+| Engine | Demiurge, on the CPU |
 | Tokenizer | Not included. Programs with questions, `Between`, `Keep` or a stop are checked, but to compile them you [connect the tokenizer of the model](docs/language.md#with-the-tokenizer) |
 
 **What does not exist yet:**
