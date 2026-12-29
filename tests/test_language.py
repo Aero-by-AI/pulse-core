@@ -1,28 +1,38 @@
-"""Tests of the language: programs, errors, a program assembled from a trace, the examples and every program of the documentation.
-No model needed.    test_language.py [FOLDER]   also leaves .circuit files there, for test_proof"""
+"""Tests of the language: programs, errors, weights, rules, programs assembled from a measurement, the examples and every program of
+the documentation.
+No model needed.    test_language.py [FOLDER]   also leaves .circuit files there, for test_proof and test_rules"""
 import json
+import math
+import random
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'compiler'))
+import from_case  # noqa: E402
 import from_trace  # noqa: E402
 import pulse_front as pulse  # noqa: E402
+from directions import Directions  # noqa: E402
 
 done, failures = 0, []
 
 
 class Words:
     """A tokenizer that only serves these tests: each word is a number, and a longer one is cut in two."""
-    stop = 2
+    stop = 5
+    thinking = (3, 4)
 
     def __init__(self):
         self.known = []
 
     def cut(self, text):
+        if text == '\n\n':
+            return [6]
         parts = [p for w in text.split() for p in ([w[:4], w[4:]] if len(w) > 4 else [w])]
         self.known += [p for p in dict.fromkeys(parts) if p not in self.known]
         return [10 + self.known.index(p) for p in parts]
@@ -31,7 +41,7 @@ class Words:
         return ' '.join(self.known[t - 10] for t in tokens)
 
     def ask(self, question):
-        return [1, *self.cut(question), 3]
+        return [1, *self.cut(question), 7]
 
 
 def check(good, what):
@@ -101,8 +111,8 @@ OVER = 'Prove(key, Random(5), ask);\n'
 def test_questions(folder):
     source = in_circuit(KEY + 'Between("one", "two");\n' + OFF + OVER + 'Keep({ "e?" }, 3);\nKeep({ "f?" });', ASK)
     text = compiled(source)
-    check(text == 'pulse 1\ncircuit A\nbetween 10 11\nstop 2\nprove key 5\nlast_word expert 3 7 0\nlast_word head 2 1 0\nlast_word shared 0 0\n'
-          'question 1 12 3\nquestion 1 13 3\nquestion 1 14 3\nquestion 1 15 3\nkeep 3 1 16 3\nkeep 24 1 17 3\nend\n', f'questions: {text}')
+    check(text == 'pulse 1\ncircuit A\nbetween 10 11\nstop 5\nprove key 5\nlast_word expert 3 7 0\nlast_word head 2 1 0\nlast_word shared 0 0\n'
+          'question 1 12 7\nquestion 1 13 7\nquestion 1 14 7\nquestion 1 15 7\nkeep 3 1 16 7\nkeep 24 1 17 7\nend\n', f'questions: {text}')
     if folder:
         (folder / 'questions.circuit').write_text(text, encoding='utf-8', newline='\n')
         (folder / 'plain.circuit').write_text(PLAIN, encoding='utf-8', newline='\n')
@@ -148,7 +158,7 @@ def test_errors():
     wrong(in_circuit(KEY + OFF + 'At(LastWord) { Scale(Shared(0), 2.0f); }\n' + PROVE), 'already changed on line 4', 5)
     wrong(in_circuit(KEY + 'At(LastWord) { At(LastWord) { Scale(key, 0.0f); } }\n' + PROVE), 'already inside', 4)
     wrong(in_circuit(KEY + 'At(LastWord) { Scale(key, 0.0f); Prove(key, Random(5)); }'), 'Prove goes outside At', 4)
-    wrong(in_circuit(KEY + 'At(FirstWord) { Scale(key, 0.0f); }\n' + PROVE), 'expected LastWord', 4)
+    wrong(in_circuit(KEY + 'At(SecondWord) { Scale(key, 0.0f); }\n' + PROVE), 'expected LastWord, FirstWord or Always', 4)
     wrong(in_circuit('Group key = { Expert(3, 7), Expert(3, 7) };\n' + OFF + PROVE), 'twice in this Group', 3)
     wrong(in_circuit('Group key = { Expert(3, 7) };\nkey += Expert(3, 7);\n' + OFF + PROVE), 'twice in this Group', 4)
     wrong(in_circuit('Group key = {};\n' + OFF + PROVE), 'this Group is empty', 4)
@@ -168,11 +178,191 @@ def test_errors():
 
 def test_broken_sources():
     """any damaged piece of a program gives a plan or a list of errors, never another exception"""
-    source = in_circuit(KEY + OFF + PROVE, 'Group g = { Head(1, 1) };\n')
+    damage(in_circuit(KEY + OFF + PROVE, 'Group g = { Head(1, 1) };\n'))
+    damage(TOP + in_circuit('Signal s = Along(3, a);\nRemove(4, a - 2 * b, 2.0f);\nWhen(s > 0.2f && s < 0.9f, Last(2), Fade(3)) { Scale(Head(5, 1), 1.0f - s); Push(6, b, -0.3f); }'))
+
+
+def damage(source):
     for i in range(len(source)):
         for text in (source[:i], source[:i] + source[i + 1:], source[:i] + ' } ' + source[i:], source[:i] + ' ( ' + source[i:]):
             plan, errors = pulse.check_program(text)
             check((plan is None) == bool(errors), f'neither a plan nor an error: {text}')
+
+
+# ---------------------------------------------------------------- directions, weights and rules
+
+LAYERS, HIDDEN = 12, 8
+TOP = 'Concept a = Region("a");\nConcept b = Region("b");\n'             # the body of the circuit starts on line 5
+FOLDER = tempfile.TemporaryDirectory()
+
+
+def write_table(path, layers, hidden, seed):
+    """a .npy [layers][hidden], written by hand"""
+    draw = random.Random(seed)
+    values = [draw.gauss(0, 1) for _ in range(layers * hidden)]
+    head = repr({'descr': '<f4', 'fortran_order': False, 'shape': (layers, hidden)}).encode().ljust(117) + b'\n'
+    raw = b'\x93NUMPY\x01\x00' + struct.pack('<H', len(head)) + head + struct.pack(f'<{len(values)}f', *values)
+    if path.suffix == '.npy':
+        path.write_bytes(raw)
+    else:
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('dir.npy', raw)
+    return [struct.unpack(f'<{hidden}f', struct.pack(f'<{hidden}f', *values[i * hidden:(i + 1) * hidden])) for i in range(layers)]
+
+
+TABLES = {'a': write_table(Path(FOLDER.name) / 'a.npy', LAYERS, HIDDEN, 1), 'b': write_table(Path(FOLDER.name) / 'b.npz', LAYERS, HIDDEN, 2)}
+CASES = Directions(FOLDER.name)
+
+
+def bent(body, top=TOP):
+    return pulse.write_circuits(pulse.compile_program(f'{top}Circuit A\n{{\n{body}\n}}\n', CASES.names), Words(), CASES)
+
+
+def unit(values):
+    size = math.sqrt(sum(v * v for v in values))
+    return [v / size for v in values]
+
+
+def bits(name, layer):
+    return struct.pack(f'>{HIDDEN}f', *unit(TABLES[name][layer])).hex()
+
+
+def gives(body, *lines):
+    try:
+        got = [x for x in bent(body).splitlines()[2:-1] if not x.startswith('stop ')]
+    except pulse.SourceError as e:
+        got = [str(e)]
+    check(got == list(lines), f'{body}\n  wanted {lines}\n  came   {got}')
+
+
+def refuses(body, part, line, top=TOP):
+    plan, errors = pulse.check_program(f'{top}Circuit A\n{{\n{body}\n}}\n', CASES.names)
+    check(plan is None and len(errors) == 1 and part in str(errors[0]) and errors[0].line == line, f'{body}\n  wanted "{part}" on line {line}, came {list(map(str, errors))}')
+
+
+def test_weights():
+    gives('Remove(4, a);', f"remove 4 all 1 1 {bits('a', 4)}")
+    gives('Remove(4, a, 2);\nReinforce(5, b, 0.5f);', f"remove 4 all 2 1 {bits('a', 4)}", f"remove 5 all -0.5 1 {bits('b', 5)}")
+    gives('for (int i = 0; i < 2; i++) { Remove(i, -3.0f * a); }', *(f"remove {i} all 1 1 {struct.pack('>8f', *(-v for v in unit(TABLES['a'][i]))).hex()}" for i in range(2)))
+    mixed = unit([x - 0.5 * y for x, y in zip(unit(TABLES['a'][3]), unit(TABLES['b'][3]))])
+    came = struct.unpack('>8f', bytes.fromhex(bent('Remove(3, a - 0.5f * b);').split()[-2]))
+    check(max(abs(x - y) for x, y in zip(came, mixed)) < 1e-6, 'a sum of concepts')
+    gives('At(Always) { Scale({ Expert(3, 7), Shared(2) }, 0.5f); }', 'always expert 3 7 0.5', 'always shared 2 0.5')
+    check(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);') == ['2*a - 0.25*b 0 Along(3, 1*a) > 0.25'], str(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);')))
+    refuses('Remove(3, a, 0.0f);', 'out of range', 5)
+    refuses('Remove(3, a, 3.5f);', 'out of range', 5)
+    refuses('Reinforce(3, a, -1.0f);', 'Reinforce already sets the side', 5)
+    refuses('Remove(-1, a);', 'layer -1 does not exist', 5)
+    refuses('Remove(3, a - a);', 'cancelled out', 5)
+    refuses('Remove(3, "a");', 'write Region("...")', 5)
+    refuses('Remove(3, a * b);', 'multiplied or divided by a number', 5)
+    refuses('Remove(3, a / 0);', 'division by zero', 5)
+    refuses('Remove(3, Region("bb"));', 'there is no region "bb" (did you mean "b"?)', 5)
+    refuses('Remove(3, Region("other"));', 'there is no region "other" (measured: a, b)', 5)
+    refuses('Remove(3, Region(" "));', 'cannot be empty', 5)
+    refuses('At(Always) { Remove(3, a); }', 'Remove goes outside At', 5)
+    refuses('At(Always) { Scale(Head(1, 1), 0.0f); }\nProve(Head(1, 1), Random(5));', 'changed At(Always) and a proof is only of the last word', 6)
+    refuses('At(Always) { Scale(Head(1, 1), 0.0f); }\nAt(LastWord) { Scale(Head(1, 1), 0.5f); }', 'already changed on line 5', 6)
+    refuses('Remove(3, a, Along(2, a));', 'expected float but found Signal', 5)
+    wrong('Group g = Make();\nGroup Make() { Remove(1, Region("a")); return Head(1, 1); }\nCircuit A { }\n', 'only works inside a Circuit', 2)
+
+
+def printed_with(body):
+    return [text for _, text in pulse.compile_program(f'{TOP}Circuit A\n{{\nRemove(1, a);\n{body}\n}}\n')['prints']]
+
+
+def test_directions():
+    def fails(body, part, cases=CASES):
+        try:
+            pulse.write_circuits(pulse.compile_program(f'{TOP}Circuit A\n{{\n{body}\n}}\n'), Words(), cases)
+            check(False, f'accepted: {part}')
+        except (pulse.SourceError, ValueError) as e:
+            check(part in str(e), f'wanted "{part}", came {e}')
+    fails('Remove(12, a);', 'line 5: layer 12 does not exist: "a" goes from 0 to 11')
+    fails('Remove(3, a - 0.9999999999f * a);', 'line 5: the concept a has no direction in layer 3')
+    fails('Remove(3, a);', 'needs the directions', None)
+    with tempfile.TemporaryDirectory() as folder:
+        write_table(Path(folder) / 'a.npy', 4, 8, 1)
+        write_table(Path(folder) / 'b.npy', 4, 6, 1)
+        fails('Remove(3, a);\nRemove(3, b);', 'line 6: "b" is of another model: 4 layers of 6, and the others have 4 of 8', Directions(folder))
+        (Path(folder) / 'a.npy').write_bytes(b'nothing')
+        fails('Remove(3, a);', 'it is not a .npy file', Directions(folder))
+
+
+S = 'Signal s = Along(3, a);\n'                                         # what follows is on line 6
+REST = '{ Scale(Head(5, 1), 0.0f); }'
+A3, B7 = f"signal 3 {bits('a', 3)}", f"signal 7 {bits('b', 7)}"
+
+
+def test_rules():
+    off = 'scale head 5 1 0'
+    gives(S + 'When(s > 0.25f) ' + REST, A3, 'rule 0 1 0 again', 'when 0 above 0.25', off)
+    gives(S + 'When(0.25f > s) ' + REST, A3, 'rule 0 1 0 again', 'when 0 below 0.25', off)
+    gives(S + 'When(1.0f - 2.0f * s > 0.5f) ' + REST, A3, 'rule 0 1 0 again', 'when 0 below 0.25', off)
+    gives(S + 'When(-s / 2.0f < 0.25f) ' + REST, A3, 'rule 0 1 0 again', 'when 0 above -0.5', off)
+    gives(S + 'When(s > 0.25f, Wait(1 + 1), Last(8), Fade(4), Once) ' + REST, A3, 'rule 2 8 4 once', 'when 0 above 0.25', off)
+    gives(S + 'When(s > 0.25f, ToTheEnd) ' + REST, A3, 'rule 0 0 0 again', 'when 0 above 0.25', off)
+    gives(S + 'When(s > 0.25f && Along(7, b) < 0.5f && s < 0.75f) ' + REST, A3, B7, 'rule 0 1 0 again', 'when 0 above 0.25', 'when 1 below 0.5', 'when 0 below 0.75', off)
+    gives('At(FirstWord) ' + REST, 'rule 0 0 0 again', off)
+    gives('At(FirstWord, Last(3)) ' + REST, 'rule 0 3 0 again', off)
+    gives('At(FirstWord, Fade(3)) ' + REST, 'rule 0 1 3 again', off)
+    gives('At(FirstWord, Wait(5)) ' + REST, 'rule 5 0 0 again', off)
+    gives(S + 'At(FirstWord) { Scale(Shared(9), 1.0f - 0.5f * s); Push(8, b, s * 2); }', A3, 'rule 0 0 0 again', 'scale shared 9 1 -0.5 0', f"push 8 {bits('b', 8)} 0 2 0")
+    gives(S + 'At(FirstWord) { Scale(Shared(9), 0.5f + s - s.x); }'.replace(' - s.x', ' * 0.0f'), 'rule 0 0 0 again', 'scale shared 9 0.5')
+    gives('At(FirstWord) { Push(8, 2.0f * b, -1); Skip(9); Skip(2); }', 'rule 0 0 0 again', f"push 8 {bits('b', 8)} -1", 'skip 9', 'skip 2')
+    gives(S + 'When(s > 0.25f, Once) { EndThinking(); }\nAt(FirstWord, Wait(40)) EndAnswer();', A3, 'rule 0 1 0 once', 'when 0 above 0.25', 'end_of thinking 3 4 6', 'rule 40 0 0 again', 'end_of answer 5')
+    gives('for (int i = 0; i < 2; i++) { When(Along(3, a) > 0.25f * i) { Scale(Head(5, i), 0.0f); } }', A3, 'rule 0 1 0 again', 'when 0 above 0', 'scale head 5 0 0', 'rule 0 1 0 again', 'when 0 above 0.25', 'scale head 5 1 0')
+    gives('At(FirstWord) ' + REST + '\nAt(Always) { Scale(Shared(1), 0.5f); }', 'always shared 1 0.5', 'rule 0 0 0 again', off)
+    whole = bent('Group k = { Head(2, 1) };\nAt(LastWord) { Scale(k, 0.0f); }\nProve(k, Random(5));\nRemove(4, a);\nKeep({ "x" });\nAt(FirstWord) ' + REST)
+    check([x.split()[0] for x in whole.splitlines()] == ['pulse', 'circuit', 'stop', 'remove', 'prove', 'last_word', 'keep', 'rule', 'scale', 'end'], whole)
+    check([pulse.needs_words(pulse.compile_program(f'Circuit A {{ At(FirstWord) {{ {x}; }} }}')) for x in ('Skip(1)', 'EndAnswer()', 'EndThinking()')] == [False, True, True], 'a stop needs the tokenizer')
+    gives('Limit x = Along(3, a) > 0.25f;\nWhen(x) ' + REST, A3, 'rule 0 1 0 again', 'when 0 above 0.25', off)
+
+
+def test_rule_errors():
+    refuses(S + 'When(s) ' + REST, 'When expected a comparison with a Signal but found Signal', 6)
+    refuses(S + 'When(true) ' + REST, 'found bool', 6)
+    refuses(S + 'When(s > 0.2f || s < 0.1f) ' + REST, 'one When for each side', 6)
+    refuses(S + 'When(!(s > 0.2f)) ' + REST, '< in the place of >', 6)
+    refuses(S + 'When(s >= 0.2f) ' + REST, 'compared with < or >', 6)
+    refuses(S + 'When(s > Along(7, b)) ' + REST, 'one signal at a time', 6)
+    refuses(S + 'When(s > 0.2f && true) ' + REST, 'decided in each word', 6)
+    refuses(S + 'if (s > 0.2f) ' + REST, 'write When(...)', 6)
+    refuses(S + 'When(s > 1.0f) ' + REST, 'this never happens', 6)
+    refuses(S + 'When(s > 0.5f && s < 0.4f) ' + REST, 'this never happens', 6)
+    refuses(S + 'When(s > -1.5f) ' + REST, 'this always happens', 6)
+    refuses(S + 'When(s * 0 > 0.5f) ' + REST, 'nothing is left of the signal', 6)
+    refuses(S + 'When(s > 0.2f, Soon) ' + REST, 'expected a time', 6)
+    refuses(S + 'When(s > 0.2f, Last(2), Last(3)) ' + REST, 'Last is twice', 6)
+    refuses(S + 'When(s > 0.2f, Last(0)) ' + REST, 'Last takes from 1', 6)
+    refuses(S + 'When(s > 0.2f, Wait(-1)) ' + REST, 'Wait takes from 0', 6)
+    refuses(S + 'When(s > 0.2f, Last(1.5f)) ' + REST, 'expected int but found float', 6)
+    refuses(S + 'When(s > 0.2f, ToTheEnd, Fade(2)) ' + REST, 'do not go together', 6)
+    refuses('At(FirstWord, Once) ' + REST, 'already happens only once', 5)
+    refuses(S + 'When(s > 0.2f) { }', 'changes nothing', 6)
+    refuses(S + 'When(s > 0.2f) { When(s > 0.3f) ' + REST + ' }', 'inside another moment (join the conditions with &&)', 6)
+    refuses('At(Always) { At(FirstWord) ' + REST + ' }', 'inside another moment', 5)
+    refuses('At(FirstWord) { At(Always) ' + REST + ' }', 'At cannot be inside At(FirstWord)', 5)
+    refuses('At(FirstWord) { Remove(3, a); }', 'Remove goes outside At(FirstWord)', 5)
+    refuses('At(FirstWord) { Keep({ "x" }); }', 'Keep goes outside', 5)
+    refuses('Push(3, a, 1.0f);', 'only works inside When', 5)
+    refuses('At(Always) { Skip(3); }', 'only works inside When', 5)
+    refuses(S + 'At(Always) { Scale(Shared(1), s); }', 'needs When or At(FirstWord)', 6)
+    refuses('At(FirstWord) { Scale(Shared(1), 1.0f); }', 'strength 1 leaves', 5)
+    refuses('At(FirstWord) { Scale(Shared(1), 0.5f); Scale(Shared(1), 0.2f); }', 'already changed on line 5', 5)
+    refuses('At(FirstWord) { Skip(1); Skip(1); }', 'already skipped', 5)
+    refuses('At(FirstWord) { Push(1, a, 0.0f); }', 'pushes nothing', 5)
+    refuses('At(FirstWord) { Push(1, a - a, 1.0f); }', 'cancelled out', 5)
+    refuses('At(FirstWord) { EndAnswer(); EndThinking(); }', 'already has a stop', 5)
+    refuses('Signal s = Along(3, "a");\nAt(FirstWord) ' + REST, 'expected Concept but found Text', 5)
+    refuses('Signal s = 1.0f;\nAt(FirstWord) ' + REST, 'expected Signal but found float', 5)
+    refuses('At(FirstWord) ' + REST + '\nProve(Head(5, 1), Random(5));', 'a proof is only of what changes At(LastWord)', 6)
+    refuses('At(FirstWord) ' + REST + '\nAt(Always) { Scale(Shared(1), 0.5f); }\nProve(Head(5, 1), Random(5));', 'a proof is only of what changes At(LastWord)', 7)
+    refuses('At(LastWord) ' + REST + '\nProve(Head(5, 1), Random(5));\nAt(FirstWord) ' + REST, 'its proof would not count this rule', 7)
+    refuses('At(FirstWord) { Skip(-1); }', 'layer -1 does not exist', 5)
+    refuses('Signal s = Along(-1, a);\nAt(FirstWord) ' + REST, 'layer -1 does not exist', 5)
+    refuses('At(LastWord) { Push(3, a, 1.0f); }', 'only works inside When', 5)
+    wrong('void Start() { At(FirstWord) { Skip(1); } }\nint n = Go();\nint Go() { Start(); return 1; }\nCircuit A { }\n', 'only works inside a Circuit', 1)
 
 
 TRACE = [{'event': 'start', 'words': 12, 'seed': 7, 'a': 50, 'b': 60, 'margin': 2.5},
@@ -195,9 +385,40 @@ def test_trace():
             check(part in str(e), str(e))
 
 
+CASE = {'pergunta': 'How  many?', 'certa': 'Many.', 'dose': 2.0, 'ajuste': [{'camada': 3, 'modo': 'afrouxar'}, {'camada': 4, 'modo': 'tensionar'}]}
+
+
+def test_case(folder):
+    with tempfile.TemporaryDirectory() as place:
+        path = Path(place) / 'a.json'
+        path.write_text(json.dumps(CASE), encoding='utf-8')
+        source = from_case.assemble(path)
+        check(source.startswith('// Assembled from the case a of the Pulse tab.\n// Question: How many?\n// Right answer: Many.\nCircuit CaseA\n'), source)
+        text = pulse.write_circuits(pulse.compile_program(source, CASES.names), None, CASES)
+        check(text == f"pulse 1\ncircuit CaseA\nremove 3 all 2 1 {bits('a', 3)}\nremove 4 all -2 1 {bits('a', 4)}\nend\n", text)
+        for change, part in (({'ajuste': []}, 'no layer changed'), ({'base': 'x'}, 'starts from another one')):
+            path.write_text(json.dumps({**CASE, **change}), encoding='utf-8')
+            try:
+                from_case.assemble(path)
+                check(False, f'accepted a case: {part}')
+            except from_trace.TraceError as e:
+                check(part in str(e), str(e))
+    if folder:
+        (folder / 'weights.circuit').write_text(text, encoding='utf-8', newline='\n')
+        body = 'Signal s = Along(3, a);\nRemove(4, a);\nWhen(s > 0.25f && Along(7, b) < 0.5f, Wait(1), Last(8), Fade(4), Once) { Scale({ Head(5, 1), Shared(6) }, 1.0f - 2.0f * s); Push(6, b, -0.3f); }\n'
+        body += 'At(FirstWord, Last(20)) { Skip(9); }\nWhen(s > 0.6f) { EndThinking(); }\nAt(FirstWord, Wait(90)) { EndAnswer(); }\nKeep({ "x" });'
+        only = bent('At(FirstWord) { Skip(2); }').removeprefix('pulse 1\n').replace('circuit A', 'circuit OnlyRules')
+        (folder / 'rules.circuit').write_text(bent(body) + only, encoding='utf-8', newline='\n')
+
+
 def test_examples_and_pages(folder):
     for path in sorted((HERE / 'examples').glob('*.pulse')):
         check(list_errors(path.read_text(encoding='utf-8')) == '', f'{path.name}: {list_errors(path.read_text(encoding="utf-8"))}')
+    cases = Directions(HERE / 'examples' / 'directions')
+    shown = {}                                                          # name of the circuit -> its compiled file
+    for path in sorted((HERE / 'examples').glob('*.pulse')):
+        plan = pulse.compile_program(path.read_text(encoding='utf-8'), cases.names)
+        shown[plan['circuits'][0]['name']] = pulse.write_circuits(plan, Words() if pulse.needs_words(plan) else None, cases)
     first = compiled((HERE / 'examples' / 'fact.pulse').read_text(encoding='utf-8'))
     pages = 0
     for page in [HERE / 'README.md', *sorted((HERE / 'docs').glob('*.md'))]:
@@ -207,7 +428,7 @@ def test_examples_and_pages(folder):
                 check(list_errors(source) == wanted, f'{page.name}: wanted "{wanted}", came "{list_errors(source)}"\n{source}')
                 pages += 1
             elif kind == '' and source.startswith('pulse 1') and '...' not in source:
-                check(source == first, f'{page.name}: the compiled file shown is not the real one')
+                check(source == shown.get(source.split()[3]), f'{page.name}: the compiled file shown is not the real one\n{source}')
                 pages += 1
             elif kind == 'cpp' and 'int main' in source and folder:
                 (folder / 'page.cpp').write_text(source, encoding='utf-8', newline='\n')
@@ -229,6 +450,10 @@ def test_command_line():
         check(code == 1 and out == '' and err.strip() == 't.pulse: line 4: Expert(3, 7) is changed but never proved (add Prove(..., Random(5)))', err)
     code, out, err = run('compile', HERE / 'examples' / 'spelling.pulse')
     check(code == 1 and out == '' and 'no errors, but it has questions' in err, err)
+    code, out, err = run('compile', HERE / 'examples' / 'guard.pulse')
+    check(code == 1 and out == '' and 'say where the directions are' in err, err)
+    code, out, err = run('compile', HERE / 'examples' / 'guard.pulse', '--directions', HERE / 'examples' / 'directions')
+    check(code == 0 and out.startswith('pulse 1\ncircuit Guard\nalways expert 20 7 0.5\nremove 16 all 1 1 ') and err == '', err)
 
 
 if __name__ == '__main__':
@@ -239,8 +464,13 @@ if __name__ == '__main__':
     test_values()
     test_questions(target)
     test_errors()
+    test_weights()
+    test_directions()
+    test_rules()
+    test_rule_errors()
     test_broken_sources()
     test_trace()
+    test_case(target)
     test_examples_and_pages(target)
     test_command_line()
     for failure in failures:

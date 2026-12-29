@@ -54,6 +54,9 @@ namespace Pulse
 		using Text = FakeText;
 		std::map<int32_t, FakeText> texts;
 		std::vector<std::vector<int32_t>> between; // What was asked, one for each text opened.
+		std::vector<int> in;                       // For each text opened, how many circuits were in the weights.
+		int now = 0;
+		bool refuses = false;
 	};
 
 	inline bool OpenText(FakeEngine& engine, const Tokens& tokens, const std::vector<int32_t>& between, FakeText& text, std::string& error)
@@ -62,10 +65,20 @@ namespace Pulse
 		if (tokens.empty() || !engine.texts.count(tokens[0]))
 			return false;
 		engine.between.push_back(between);
+		engine.in.push_back(engine.now);
 		text = engine.texts[tokens[0]];
 		error.clear();
 		return true;
 	}
+
+	inline bool TurnOn(FakeEngine& engine, const Circuit&, std::string& error)
+	{
+		error = engine.refuses ? "refused" : "";
+		engine.now += !engine.refuses;
+		return !engine.refuses;
+	}
+
+	inline void TurnOff(FakeEngine& engine) { engine.now--; }
 
 	inline int32_t GetFirstWord(const FakeText& text) { return text.first; }
 
@@ -299,6 +312,39 @@ static void TestKept()
 	Check("first word", !keep(0, 1, -1, report) && report.kept[0].changedAt == 0);
 }
 
+// What goes in the weights: in for the proofs and for the second reading of the answers to keep, and out at the end.
+static void TestSteady()
+{
+	FakeText text;
+	text.effects = { { 1, 3 }, { 2, 1 } };
+	text.sizes = { { 1, 1 }, { 2, 2 } };
+	FakeEngine engine;
+	engine.texts[1] = engine.texts[2] = text;
+	Report report;
+	std::string error;
+	Circuit circuit = MakeTwo(0);
+	Remove(circuit, 3, { 3, 4 }, 1);
+	Keep(circuit, { 2 }, 5);
+	Check("steady", ProveCircuit(engine, circuit, { 1 }, 7, report, error) && circuit.proven && engine.in == std::vector<int>({ 0, 1, 1 }) && engine.now == 0);
+	Check("size one", Near(circuit.distortions[0].up[0], 0.6) && Near(circuit.distortions[0].up[1], 0.8));
+	Remove(circuit, 3, { 3, 4 }, 1);
+	Check("distort needs a new proof", !circuit.proven);
+	circuit.proven = true;
+	ScaleAlways(circuit, { Head(1, 1) }, 0);
+	Check("always needs a new proof", !circuit.proven);
+	engine.texts[1].broken = true;
+	Check("out after an error", !ProveCircuit(engine, circuit, { 1 }, 7, report, error) && engine.now == 0 && !circuit.proven);
+	engine.texts[1].broken = false;
+	engine.refuses = true;
+	Check("does not go in", !ProveCircuit(engine, circuit, { 1 }, 7, report, error) && error == "refused" && engine.now == 0);
+	engine.refuses = false;
+	Circuit bare = MakeCircuit("Bare");
+	ScaleAlways(bare, { Head(1, 1) }, 0);
+	Check("nothing to prove", CheckCircuit(bare, error) && !ProveCircuit(engine, bare, { 1 }, 7, report, error) && error.find("nothing to prove") != std::string::npos);
+	Keep(bare, { 2 }, 5);
+	Check("only keep", ProveCircuit(engine, bare, {}, 7, report, error) && bare.proven && report.proofs.empty() && report.kept.size() == 1);
+}
+
 static void TestRules()
 {
 	auto refuse = [](const char* name, const Circuit& circuit, const char* part)
@@ -345,6 +391,22 @@ static void TestRules()
 	Between(same, 4, 4);
 	Check("between needs a new proof", !same.proven);
 	refuse("same word", same, "two different words");
+	auto distort = [](const Distortion& d)
+	{
+		Circuit circuit = MakeCircuit("Bend");
+		Distort(circuit, d);
+		return circuit;
+	};
+	Check("remove", CheckCircuit(distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, {} }), error));
+	Check("add", CheckCircuit(distort({ 1, MATRIX_SHARED, 1, 2, { 0, 1, 2, 3 }, { 1, 1 } }), error));
+	refuse("no strength", distort({ 1, MATRIX_ALL, 0, 1, { 0, 1 }, {} }), "without strength");
+	refuse("not of size 1", distort({ 1, MATRIX_ALL, 1, 1, { 1, 1 }, {} }), "size 1");
+	refuse("not a number", distort({ 1, MATRIX_ALL, 1, 1, { NAN, 1 }, {} }), "not a number");
+	refuse("add to all", distort({ 1, MATRIX_ALL, 1, 1, { 0, 1 }, { 1 } }), "needs one matrix");
+	refuse("rank", distort({ 1, MATRIX_SHARED, 1, 2, { 0, 1, 2 }, { 1, 1 } }), "wrong size");
+	Circuit both = MakeTwo(0);
+	ScaleAlways(both, { Expert(0, 1) }, 2);
+	refuse("last word and always", both, "changed twice");
 }
 
 static void TestFile(const std::string& path)
@@ -386,6 +448,15 @@ static void TestBadFiles()
 	for (auto& pair : bad)
 		Check(pair[0], !reads(change(pair[0], pair[1])));
 	Check("nothing", !reads(""));
+	const std::string bent = "pulse 1\ncircuit A\nalways head 2 1 0.5\nremove 3 all -1.5 1 3f19999a3f4ccccd\nadd 4 ssm 1 1 3f8000003f800000 3f800000\nend\n";
+	Check("good distortions", reads(bent));
+	const char* broken[][2] = { { "all -1.5", "none -1.5" }, { "all -1.5", "all" }, { "3f19999a3f4ccccd", "3f19999a3f4cccc" }, { "3f19999a3f4ccccd", "3F19999A3F4CCCCD" }, { "3f19999a3f4ccccd", "3f800000" "3f800000" }, { "3f19999a3f4ccccd", "3f19999a3f4ccccd 3f800000" },
+		{ " 3f800000\nend", "\nend" }, { "add 4 ssm", "add 4 all" }, { "always head 2 1 0.5", "always head 2 0.5" }, { "always head 2 1 0.5", "always head 2 1 1" } };
+	for (auto& pair : broken)
+	{
+		std::string text = bent;
+		Check(pair[1], !reads(text.replace(text.find(pair[0]), std::string(pair[0]).size(), pair[1])));
+	}
 	const std::string asked = "pulse 1\ncircuit A\nbetween 4 9\nstop 2\nprove key 5\nlast_word expert 3 7 0\nquestion 1 5\nquestion 1 6\nquestion 1 7\nquestion 1 8\nkeep 3 1 9\nend\n";
 	Check("good questions", reads(asked));
 	const char* worse[][2] = { { "between 4 9", "between 4" }, { "between 4 9", "between 4 9 1" }, { "between 4 9", "between 4 4" }, { "between 4 9", "between 4 9\nbetween 4 9" }, { "stop 2", "stop" }, { "stop 2", "stop -2" }, { "question 1 5", "question" },
@@ -403,6 +474,7 @@ int main(int argc, char** argv)
 	TestRest();
 	TestQuestions();
 	TestKept();
+	TestSteady();
 	TestRules();
 	TestBadFiles();
 	for (int i = 1; i < argc; i++)
