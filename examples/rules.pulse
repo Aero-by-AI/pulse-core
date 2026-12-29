@@ -1,0 +1,15 @@
+// Only rules: nothing is changed until the model starts to answer. "example" is an invented direction.
+Concept wrong = Region("example");
+
+Circuit WhileItAnswers
+{
+	Signal seen = Along(16, wrong);
+
+	When(seen > 0.35f, Last(8), Fade(4))                       // a condition and a time
+	{
+		Scale(Expert(20, 7), 0.0f);
+		Push(18, wrong, -0.3f);
+	}
+	At(FirstWord) { Scale(Head(24, 2), 1.0f - 2.0f * seen); }  // a route: layer 16 is read and layer 24 obeys
+	At(FirstWord, Last(20)) { Skip(31); }                      // the experts of layer 31 rest for 20 words
+}

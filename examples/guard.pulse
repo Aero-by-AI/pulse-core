@@ -1,0 +1,12 @@
+// The weights, the pieces and a rule in the same circuit. "example" is an invented direction: change it for one measured in your model.
+Concept wrong = Region("example");
+
+Circuit Guard
+{
+	Remove(16, wrong);
+	Reinforce(15, wrong, 0.5f);
+	At(Always) { Scale(Expert(20, 7), 0.5f); }
+
+	Signal seen = Along(18, wrong);
+	When(seen > 0.35f, Last(8), Fade(4)) { Scale(Expert(24, 3), 0.0f); }
+}

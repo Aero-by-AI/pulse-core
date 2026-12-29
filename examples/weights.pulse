@@ -1,0 +1,10 @@
+// Only the weights: takes a direction out of what the layers 16 to 20 write. "example" is an invented direction.
+Concept wrong = Region("example");
+
+Circuit Ablation
+{
+	for (int layer = 16; layer <= 20; layer++)
+	{
+		Remove(layer, wrong);
+	}
+}
