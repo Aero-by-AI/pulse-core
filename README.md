@@ -2,7 +2,7 @@
 
 <p align="center">
 <img alt="status: experimental" src="https://img.shields.io/badge/status-experimental-ffa64d">
-<img alt="this repository: documentation" src="https://img.shields.io/badge/this%20repository-documentation-3a7bd5">
+<img alt="Python and C++, standard library only" src="https://img.shields.io/badge/Python%20and%20C%2B%2B-standard%20library%20only-3a7bd5">
 <img alt="weights: never changed by a circuit" src="https://img.shields.io/badge/weights-never%20changed%20by%20a%20circuit-5fe08a">
 <img alt="every circuit needs a proof" src="https://img.shields.io/badge/every%20circuit-needs%20a%20proof-5fd0ff">
 <a href="https://www.paypal.com/donate?hosted_button_id=W2V4UD4SEXW6J"><img alt="donate with PayPal" src="https://img.shields.io/badge/donate-PayPal-0070ba?logo=paypal&logoColor=white"></a>
@@ -27,9 +27,9 @@ Circuit Fact1
 It reads: on the last word of the text, turn these three pieces off, and prove that they are the ones that matter, against 5 groups of other pieces drawn at random.
 
 > [!NOTE]
-> This repository holds the documentation and the examples. The compiler and the C++ library exist and are tested, but they are not here yet. See [Where it stands](#where-it-stands).
+> Here you can write, check and compile circuits. To **run** one on a model you need an engine, and there is no public one yet: ours is not in this repository. You can connect your own with the [six functions](docs/cpp.md#connecting-an-engine) of the C++ library. See [Where it stands](#where-it-stands).
 
-[Why](#why) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [First result](#first-result-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
+[Why](#why) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [First result](#first-result-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
 ## Why
 
@@ -37,6 +37,18 @@ It reads: on the last word of the text, turn these three pieces off, and prove t
 - **No claim without a control.** Turning pieces off nearly always changes something. A circuit that changes a piece without a proof does not compile.
 - **Let the measurements write the code.** Pulse can write the program from the trace of an answer. You read it and edit it.
 - **Leave the model alone.** A circuit acts while the model runs. Nothing is written to the file or to the loaded weights.
+
+## Try it
+
+Clone the repository and run, with Python 3 (tested on 3.14). There is nothing to install and no model to download:
+
+```
+python pulse.py compile examples/fact.pulse
+```
+
+It prints the compiled circuit. Change something in the program, such as removing the `Prove` line, and compile again to see an error.
+
+The tests also need no model: `python tests/test_language.py`.
 
 ## The language in one minute
 
@@ -98,7 +110,7 @@ python pulse.py assemble trace.jsonl -o fact.pulse
 python pulse.py compile fact.pulse -o fact.circuit
 ```
 
-This is the start of one it wrote, with nothing edited by hand ([the whole file](examples/assembled.pulse)):
+The trace is a [text file that your engine writes](docs/language.md#the-trace). This is the start of a program that Pulse wrote from one of ours, with nothing edited by hand ([the whole file](examples/assembled.pulse)):
 
 ```cpp
 // Assembled from the trace d-fact1: 28 words read, seed 1000.
@@ -148,12 +160,12 @@ The verdict was `holds`: without the circuit the first word won by 3.42, and wit
 
 | Part | State |
 | --- | --- |
-| The language and its compiler | Works. 361 checks, including 96 programs written from real traces |
-| The C++ library (`Pulse.h`) | Works. Tested on an invented engine with known answers and on tiny models |
+| The language and its compiler | Works, and is [here](compiler). 702 checks in [`tests`](tests) |
+| The C++ library ([`Pulse.h`](src/Pulse.h)) | Works, and is here. Tested on an invented engine with known answers ([`tests`](tests)) and, with our engine, on tiny models |
 | Proof on one text | Ran on the full model: the result above |
 | Proof over several questions, `Between` and `Keep` | Tested only on tiny models |
 | Engine | One, of our own, which is not public. It runs on the CPU |
-| Compiler and library in this repository | Not yet |
+| Tokenizer | Not included. Programs with questions, `Between` or `Keep` are checked, but to compile them you [connect the tokenizer of the model](docs/language.md#with-questions) |
 
 **What does not exist yet:**
 
