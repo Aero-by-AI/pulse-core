@@ -92,13 +92,13 @@ All the files of a program have to be of the same model. The one in [`examples/d
 
 ## Circuits
 
-A circuit has a name and a body. The body is executed from top to bottom, during compilation. In it go, in any order, changes of the [weights](#weights), changes of pieces at a [moment](#moments), [rules](#rules), and what checks them: `Prove`, `Between` and `Keep`.
+What this language writes are synthetic circuits: made by you, not found inside the model. A circuit has a name and a body. The body is executed from top to bottom, during compilation. In it go, in any order, changes of the [weights](#weights), changes of pieces at a [moment](#moments), [rules](#rules), and what checks them: `Prove`, `Between` and `Keep`.
 
 The circuit is a file apart. An engine puts it into the loaded model and takes it out, and the file of the model is never written.
 
 ## Weights
 
-`Remove` and `Reinforce` distort the weights of a layer while the circuit is in. They go outside `At`.
+`Remove`, `Reinforce` and `Route` distort the weights of a layer while the circuit is in. They go outside `At`.
 
 ```cpp
 Concept wrong = Region("example");
@@ -117,11 +117,31 @@ Circuit Bend
 | `Remove(layer, concept, 0.5f)` | writes half of it |
 | `Remove(layer, concept, 2.0f)` | writes the opposite |
 | `Reinforce(layer, concept, 0.5f)` | writes half as much again |
+| `Route(layer, a, b)` | writes along `b` too whatever it writes along `a` |
 
 - **Strength** goes from above 0 to 3. Without it, 1.
 - **Where it acts:** in the matrices of the layer that write into the stream of the model, which are the output of the attention, the output of the memory (SSM) and the output of the shared expert. The other experts are not touched.
 - **The arithmetic:** `W = W - strength × d (dᵀ W)`, where `d` is the direction with size 1. `Reinforce` is the same with the sign changed.
 - **The proof:** there is no `Prove` for the weights yet. Use `Keep` to see whether other answers changed.
+
+### A route in the weights
+
+```cpp
+Concept from = Region("example");
+Concept to = Region("other");
+
+Circuit Divert
+{
+	Route(21, from, to, 1.0f);
+	Remove(21, from);
+}
+```
+
+The old way stays open after a `Route`. With the `Remove` after it, it closes, and all of it changes sides. The order matters: with the `Remove` first, there is nothing left to carry.
+
+- **The arithmetic:** `W = W + strength × b (aᵀ W)`, with both directions of size 1.
+- **The same layer:** it reads and writes in the same matrices as `Remove`. To read one layer and act on another, use a [rule](#rules).
+- **The opposite side:** `Route(21, from, -1.0f * to)`.
 
 ## Moments
 
@@ -139,6 +159,22 @@ Circuit Quiet
 ### `At(LastWord) { ... }`
 
 Changes the pieces only on the last word of the text, the one that decides the next. Every piece changed here needs a `Prove`.
+
+### `At(WakeUp) { ... }`
+
+Only for a memory circuit, which carries a conversation in the weights by rewiring. It fires once, as the model wakes, and goes out before the first answer.
+
+```cpp
+Circuit Talk
+{
+	Memory talk = Remember(32);
+	At(WakeUp) { Fire(talk); }
+}
+```
+
+- **`Remember(places)`:** how many places of the context the memory takes after it fires, from 4 to 256. Without the number, 32.
+- **Alone:** the circuit has nothing else, and it is the only one of its program.
+- **Two steps:** the compiler writes the request, and the engine makes the weights from the conversation.
 
 ### `Scale(group, strength)`
 
@@ -280,6 +316,7 @@ line 14: this model writes 'Camberra' in 2 parts and Between compares one (the f
 | `Concept` | A direction, or a sum of them | `Concept c = Region("example");` |
 | `Signal` | A signal, or arithmetic with one signal and numbers | `Signal s = Along(16, c);` |
 | `Limit` | A comparison with a signal, or several joined with `&&` | `Limit high = s > 0.3f;` |
+| `Memory` | The memory of a conversation | `Memory m = Remember(32);` |
 | `Samples` | A list of texts | `Samples s = { "a", "b" };` |
 | `Table`, `Row` | A list of rows of texts, all of the same size | `Table t = { { "a", "b" }, { "c", "d" } };` |
 

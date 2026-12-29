@@ -54,6 +54,7 @@ Three differences from the language:
 | `Scale(circuit, group, strength)` | Changes the pieces on the last word |
 | `ScaleAlways(circuit, group, strength)` | Changes the pieces in every word: `At(Always)` |
 | `Remove(circuit, layer, direction, strength)`, `Reinforce` | Distort the weights of a layer. The direction may have any size |
+| `Route(circuit, layer, from, to, strength)` | What the layer writes along `from` also goes out along `to` |
 | `Add(circuit, layer, matrix, rank, up, read, strength)` | Adds something new to one matrix, for changes calculated somewhere else: `W = W + strength × upᵀ read`. `up` is `[rank][hidden]` and `read` is `[rank][columns of the matrix]` |
 | `Prove(circuit, group, Random(n), name, questions)` | Asks for the proof. The name (`"key"`) and the questions are optional |
 | `Between(circuit, a, b)` | The two words whose distance is measured |
@@ -150,14 +151,15 @@ What the library expects from them:
 
 ### The distortions
 
-`circuit.distortions` has one item for each `Remove`, `Reinforce` or `Add`:
+`circuit.distortions` has one item for each `Remove`, `Reinforce`, `Route` or `Add`:
 
 | Field | What it holds |
 | --- | --- |
 | `layer`, `strength` | Below 0, the strength reinforces |
-| `matrix` | `MATRIX_ALL` in `Remove`: apply it to each one of the matrices of the layer that write into the stream, `MATRIX_ATTENTION`, `MATRIX_MEMORY` and `MATRIX_SHARED`, that the layer has |
+| `matrix` | `MATRIX_ALL` in `Remove` and `Route`: apply it to each one of the matrices of the layer that write into the stream, `MATRIX_ATTENTION`, `MATRIX_MEMORY` and `MATRIX_SHARED`, that the layer has |
 | `up`, `rank` | The direction, with size 1 and rank 1 in `Remove` |
-| `read` | Empty: `W = W - strength × up (upᵀ W)`. With numbers: `W = W + strength × upᵀ read` |
+| `from` | Only in a `Route`: `W = W + strength × up (fromᵀ W)` |
+| `read` | Empty, and `from` too: `W = W - strength × up (upᵀ W)`. With numbers: `W = W + strength × upᵀ read` |
 
 ## Running the rules
 

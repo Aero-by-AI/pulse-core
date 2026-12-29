@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Pulse Core: a language for programming circuits inside a language model">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Pulse Core: a language for programming synthetic circuits inside a language model">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a1226"/><stop offset="1" stop-color="#0d1b3d"/></linearGradient><linearGradient id="t" x1="0" x2="1"><stop offset="0" stop-color="#5fd0ff"/><stop offset="1" stop-color="#3a7bd5"/></linearGradient></defs>
 <rect width="1200" height="300" rx="18" fill="url(#g)"/>
 <text x="60" y="128" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="72" font-weight="700" fill="url(#t)">Pulse Core</text>
-<text x="62" y="176" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" fill="#e8eefc">A language for circuits inside an AI model</text>
+<text x="62" y="176" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" fill="#e8eefc">A language for synthetic circuits in AI models</text>
 <text x="62" y="212" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="19" fill="#8fa3cf">Compiles to changes in the weights, in the pieces</text>
-<text x="62" y="240" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="19" fill="#8fa3cf">and in each word. Circuits go in and come out.</text>
+<text x="62" y="240" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="19" fill="#8fa3cf">and in each word. They go in and come out.</text>
 <rect x="630" y="38" width="530" height="224" rx="12" fill="#081021" stroke="#22355f"/>
 <text x="654" y="74" xml:space="preserve" font-family="Consolas,Menlo,DejaVu Sans Mono,monospace" font-size="17"><tspan fill="#5fd0ff">Circuit</tspan><tspan fill="#e8eefc"> Guard</tspan></text>
 <text x="654" y="98" xml:space="preserve" font-family="Consolas,Menlo,DejaVu Sans Mono,monospace" font-size="17"><tspan fill="#8fa3cf">{</tspan></text>

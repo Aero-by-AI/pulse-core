@@ -37,6 +37,8 @@ end
 | `circuit NAME` | Opens a circuit |
 | `always KIND LAYER INDEX STRENGTH` | One piece, changed in every word |
 | `remove LAYER all STRENGTH 1 DIRECTION` | `Remove`, or `Reinforce` with the strength below 0. The direction has size 1 |
+| `route LAYER all STRENGTH 1 TO FROM` | `Route`: the direction it writes, then the one it reads. Both have size 1 |
+| `remember PLACES` | A memory circuit, alone in its file. It is a request to the engine: `ReadCircuits` does not take it |
 | `between A B` | The two words of `Between`, as token numbers |
 | `stop N` | The token that ends an answer. Written when the program was compiled with a tokenizer and something may change an answer |
 | `prove NAME DRAWS` | Opens a proof. The next `last_word` and `question` lines belong to it |
