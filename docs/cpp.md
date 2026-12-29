@@ -2,10 +2,9 @@
 
 [Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · [The compiled file](circuit-file.md) · **Pulse in C++**
 
-> [!NOTE]
-> `Pulse.h` is not in this repository yet. This page describes it as it is today.
+[`Pulse.h`](../src/Pulse.h) is one header with the same words as the language. It uses only the standard library and knows no engine: whoever runs the model gives it [six functions](#connecting-an-engine). It needs C++17 or later.
 
-`Pulse.h` is one header with the same words as the language. It uses only the standard library and knows no engine: whoever runs the model gives it [six functions](#connecting-an-engine). It is tested with C++20.
+Its test runs on an invented engine, with no model: `g++ -std=c++17 tests/test_proof.cpp -o test_proof && ./test_proof`.
 
 ## Writing a circuit
 

@@ -4,7 +4,7 @@
 
 A Pulse program is a text file ending in `.pulse`. The compiler runs the whole program and writes down what is left: a list of pieces of the model, each with its strength and its proof. Loops, functions and arithmetic are finished by then; the engine that runs the model only sees the list.
 
-[A program](#a-program) · [Pieces and groups](#pieces-and-groups) · [Circuits](#circuits) · [Questions](#questions) · [Types](#types) · [Statements](#statements) · [Functions](#functions) · [Weights](#programs-that-change-weights) · [Errors](#errors) · [Command line](#command-line) · [Limits](#limits)
+[A program](#a-program) · [Pieces and groups](#pieces-and-groups) · [Circuits](#circuits) · [Questions](#questions) · [Types](#types) · [Statements](#statements) · [Functions](#functions) · [Errors](#errors) · [Command line](#command-line) · [Limits](#limits)
 
 ## A program
 
@@ -124,7 +124,7 @@ Circuit Spelling
 | `Between("a", "b")` | The two words whose distance is measured, instead of the first two choices of each text. One per circuit. Each has to be a single token of the model |
 | `Keep(questions, words)` | The answers have to come out the same in the first `words` words, from 1 to 200. Without the number, 24. A question cannot be both proved and kept |
 
-These three depend on the vocabulary of a model, so the compiler asks for its file (see [Command line](#command-line)). Each question is asked as in a chat, with the thinking off.
+These three depend on the vocabulary of a model, so compiling them takes its tokenizer: see [With questions](#with-questions).
 
 If a word of `Between` is more than one token, the error shows the first part:
 
@@ -221,20 +221,6 @@ Circuit TwoParts
 
 Values are copied when a function is called: changing a parameter does not change the variable of whoever called.
 
-## Programs that change weights
-
-Pulse has a second half, older than the circuits, in which a program changes the weights of a loaded model. It lives in `void Main()`, and its words do not work inside a circuit:
-
-| Word | What it asks for |
-| --- | --- |
-| `Concept c = Region("id");` | A direction measured in the model |
-| `Remove(layer, concept, strength)`, `Reinforce(...)` | Less or more of that direction in what a layer writes |
-| `Answer(question, text)`, `Protect(question)` | A new answer to one question; a question that must stay as it is |
-| `if (In(situation)) { StartWith("word"); }` | A rule that acts only in some situations |
-| `Expect(...)`, `ExpectFewer(...)`, `ExpectMore(...)` | What has to be checked afterwards |
-
-A file can have `Main` and circuits, but `pulse.py compile` writes only the circuits. The weight half runs in a panel that is not public, and this documentation does not cover it further.
-
 ## Errors
 
 The compiler checks the whole program before running it. Each error has the line, the problem and, when there is one, the way out in parentheses. The command line shows the first.
@@ -300,19 +286,16 @@ Circuit Typo
 
 ## Command line
 
-> [!NOTE]
-> The compiler is not in this repository yet. This is how it is used.
-
 ```
-python pulse.py compile PROGRAM.pulse [--model MODEL.gguf] [-o OUT.circuit]
+python pulse.py compile PROGRAM.pulse [-o OUT.circuit]
 python pulse.py assemble TRACE.jsonl [options] [-o OUT.pulse]
 ```
 
 Without `-o`, the result goes to the screen.
 
-**`compile`** turns a program into a [`.circuit` file](circuit-file.md). `--model` is needed only when the program uses questions, `Between` or `Keep`: the texts become the token numbers of that model. The first file of a split model is enough, and no weight is read. Compiled for one model, those numbers do not serve another.
+**`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with questions, `Between` or `Keep` is checked, but the file is not written: see [With questions](#with-questions).
 
-**`assemble`** writes a program from the trace of an answer:
+**`assemble`** writes a program from the [trace](#the-trace) of an answer:
 
 | Option | Means | Without it |
 | --- | --- | --- |
@@ -323,8 +306,53 @@ Without `-o`, the result goes to the screen.
 
 The program comes with the push and the size of each piece in comments, ready to edit.
 
+### With questions
+
+Questions, `Between` and `Keep` become token numbers, and those belong to one model. Pulse has no tokenizer, so you give it the one of your model, from Python. Run this in the folder of the repository:
+
+```python
+import sys
+sys.path.insert(0, 'compiler')
+import pulse_front
+
+class Words:
+    stop = 0                      # the token that ends an answer
+
+    def cut(self, text):          # text -> list of token numbers
+        ...
+
+    def read(self, tokens):       # list of token numbers -> text
+        ...
+
+    def ask(self, question):      # the whole prompt with this question, as token numbers
+        ...
+
+source = open('examples/spelling.pulse', encoding='utf-8').read()
+plan = pulse_front.compile_program(source)
+print(pulse_front.write_circuits(plan, Words()))
+```
+
+`ask` decides how the question is asked. In our runs it is one turn of a chat, with the thinking off, ending right where the answer starts.
+
+### The trace
+
+A trace is a text file with one JSON object per line. `assemble` needs a `start` line and one line for each piece that acted on the last word:
+
+```
+{"event": "start", "words": 28, "seed": 1000, "a": 88343, "b": 6503, "margin": 3.42}
+{"event": "piece", "kind": "expert", "layer": 38, "index": 125, "size": 1.51, "direct": 3.15, "path": 3.2}
+{"event": "piece", "kind": "shared", "layer": 36, "index": 0, "size": 0.19, "direct": 1.03, "path": 1.1}
+```
+
+| Field | Holds |
+| --- | --- |
+| `words`, `seed` | Words read and the seed used. They only go to the comments |
+| `a`, `b`, `margin` | The chosen word, the runner-up, as token numbers, and the distance between them |
+| `kind` | `linear_head` (memory), `attention_head`, `expert` or `shared` |
+| `size` | How much the piece wrote |
+| `direct`, `path` | How much it pushed `a` against `b`: by itself, and also through the next layers. Only the one used by `--rank` is needed |
+
 ## Limits
 
 - **The compiler does not know the model's pieces.** `Expert(38, 9999)` compiles; it is refused when the circuit is loaded into the engine.
-- **`Layers()`** gives the number of layers, but on the command line it is always 48, whatever the model. In a circuit, write the number.
 - **Size of a program:** up to 200,000 loop turns and calls, and 200 calls one inside another. Past that, the compiler says that something never ends.
