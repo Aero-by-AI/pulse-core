@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <istream>
 #include <random>
 #include <sstream>
@@ -67,12 +68,38 @@ namespace Pulse
 		Tokens question;
 	};
 
+	// The matrices of a layer that write in the stream of the model.
+	enum Matrix
+	{
+		MATRIX_ATTENTION, // attn_output
+		MATRIX_MEMORY,    // ssm_out
+		MATRIX_SHARED,    // ffn_down of the shared expert
+		MATRIX_ALL,       // Those of the layer.
+	};
+
+	inline constexpr const char* MATRIX_NAMES[] = { "attn", "ssm", "shared", "all" };
+
+	// A change of the weights themselves, in the memory: the file of the model is never written.
+	//	no `read`:  W = W - strength * up (up^T W)     takes a direction out of what the layer writes; below 0, reinforces it
+	//	with it:    W = W + strength * up^T read       adds something new
+	struct Distortion
+	{
+		uint32_t layer = 0;
+		Matrix matrix = MATRIX_ALL;
+		float strength = 1;
+		uint32_t rank = 1;
+		std::vector<float> up;   // [rank][hidden]
+		std::vector<float> read; // [rank][columns of the matrix]
+	};
+
 	struct Circuit
 	{
 		std::string name;
 		std::vector<Action> loose; // Changed and not under a proof yet. A finished circuit has none.
 		std::vector<Proof> proofs;
 		std::vector<int32_t> between;     // The two words whose distance is read. None: the first two of each text.
+		std::vector<Action> always;          // Pieces changed in every word while the circuit is in.
+		std::vector<Distortion> distortions; // In the order they are made.
 		std::vector<Kept> kept;
 		int32_t stop = -1;                // The word that ends an answer.
 		bool proven = false;
@@ -106,6 +133,39 @@ namespace Pulse
 		for (const Piece& piece : group)
 			circuit.loose.push_back({ piece, strength });
 		circuit.proven = false;
+	}
+
+	inline void ScaleAlways(Circuit& circuit, const Group& group, float strength)
+	{
+		for (const Piece& piece : group)
+			circuit.always.push_back({ piece, strength });
+		circuit.proven = false;
+	}
+
+	inline void Distort(Circuit& circuit, const Distortion& distortion)
+	{
+		circuit.distortions.push_back(distortion);
+		circuit.proven = false;
+	}
+
+	// Ablation: the layer no longer writes along `direction`. Strength 1: all of it; 2: turned around.
+	inline void Remove(Circuit& circuit, uint32_t layer, const std::vector<float>& direction, float strength = 1)
+	{
+		double size = 0;
+		for (float value : direction)
+			size += (double)value * value;
+		Distortion d = { layer, MATRIX_ALL, strength, 1, direction, {} };
+		for (float& value : d.up)
+			value = (float)(value / std::sqrt(size));
+		Distort(circuit, d);
+	}
+
+	inline void Reinforce(Circuit& circuit, uint32_t layer, const std::vector<float>& direction, float strength = 1) { Remove(circuit, layer, direction, -strength); }
+
+	// up: [rank][hidden], read: [rank][columns of the matrix].
+	inline void Add(Circuit& circuit, uint32_t layer, Matrix matrix, uint32_t rank, const std::vector<float>& up, const std::vector<float>& read, float strength = 1)
+	{
+		Distort(circuit, { layer, matrix, strength, rank, up, read });
 	}
 
 	inline void Prove(Circuit& circuit, const Group& group, Control control, const std::string& name = "key", const std::vector<Tokens>& questions = {})
@@ -148,6 +208,25 @@ namespace Pulse
 		return all;
 	}
 
+	inline bool IsSteady(const Circuit& circuit) { return !circuit.always.empty() || !circuit.distortions.empty(); }
+
+	inline const char* CheckDistortion(const Distortion& d)
+	{
+		auto isNumber = [](float value) { return std::isfinite(value); };
+		if (!std::isfinite(d.strength) || d.strength == 0)
+			return "a distortion without strength";
+		if (d.rank == 0 || d.up.empty() || d.up.size() % d.rank || d.read.size() % d.rank)
+			return "a distortion with the wrong size";
+		if (!std::all_of(d.up.begin(), d.up.end(), isNumber) || !std::all_of(d.read.begin(), d.read.end(), isNumber))
+			return "a distortion with something that is not a number";
+		if (!d.read.empty())
+			return d.matrix == MATRIX_ALL ? "a distortion that adds needs one matrix" : nullptr;
+		double size = 0;
+		for (float value : d.up)
+			size += (double)value * value;
+		return d.rank != 1 || std::fabs(size - 1) > 1e-3 ? "a direction to remove has to have size 1" : nullptr;
+	}
+
 	// The rules of the compiler, for a circuit written in C++.
 	inline bool CheckCircuit(const Circuit& circuit, std::string& error)
 	{
@@ -155,8 +234,12 @@ namespace Pulse
 		std::vector<Action> all = ListActions(circuit);
 		if (!circuit.loose.empty())
 			error = WritePiece(circuit.loose[0].piece) + " is changed but never proved";
-		else if (all.empty())
+		else if (all.empty() && !IsSteady(circuit))
 			error = "the circuit changes nothing";
+		all.insert(all.end(), circuit.always.begin(), circuit.always.end());
+		for (const Distortion& distortion : circuit.distortions)
+			if (const char* wrong = CheckDistortion(distortion))
+				error = "layer " + std::to_string(distortion.layer) + ": " + wrong;
 		for (const Proof& proof : circuit.proofs)
 		{
 			if (proof.draws < MIN_DRAWS)
@@ -203,6 +286,49 @@ namespace Pulse
 		return out + "\n";
 	}
 
+	inline std::string WriteShort(float value)
+	{
+		char number[32];
+		snprintf(number, sizeof(number), "%.9g", (double)value);
+		return number;
+	}
+
+	// 8 letters for each number, its own bits: nothing is lost on the way.
+	inline std::string WriteBits(const std::vector<float>& values)
+	{
+		const char* letters = "0123456789abcdef";
+		std::string out;
+		out.reserve(values.size() * 8);
+		for (float value : values)
+		{
+			uint32_t bits;
+			memcpy(&bits, &value, 4);
+			for (int shift = 28; shift >= 0; shift -= 4)
+				out += letters[bits >> shift & 15];
+		}
+		return out;
+	}
+
+	inline bool ReadBits(const std::string& text, std::vector<float>& values)
+	{
+		if (text.empty() || text.size() % 8)
+			return false;
+		values.resize(text.size() / 8);
+		for (size_t i = 0; i < values.size(); i++)
+		{
+			uint32_t bits = 0;
+			for (size_t k = i * 8; k < i * 8 + 8; k++)
+			{
+				int digit = text[k] >= '0' && text[k] <= '9' ? text[k] - '0' : text[k] >= 'a' && text[k] <= 'f' ? text[k] - 'a' + 10 : -1;
+				if (digit < 0)
+					return false;
+				bits = bits << 4 | (uint32_t)digit;
+			}
+			memcpy(&values[i], &bits, 4);
+		}
+		return true;
+	}
+
 	inline std::string WriteCircuit(const Circuit& circuit)
 	{
 		std::string out = "circuit " + circuit.name + "\n";
@@ -210,14 +336,16 @@ namespace Pulse
 			out += "between" + WriteTokens(circuit.between);
 		if (circuit.stop >= 0)
 			out += "stop " + std::to_string(circuit.stop) + "\n";
+		for (const Action& action : circuit.always)
+			out += "always " + WritePiece(action.piece) + " " + WriteShort(action.strength) + "\n";
+		for (const Distortion& d : circuit.distortions)
+			out += (d.read.empty() ? "remove " : "add ") + std::to_string(d.layer) + " " + MATRIX_NAMES[d.matrix] + " " + WriteShort(d.strength) + " " + std::to_string(d.rank) + " " + WriteBits(d.up) + (d.read.empty() ? "" : " " + WriteBits(d.read)) + "\n";
 		for (const Proof& proof : circuit.proofs)
 		{
 			out += "prove " + proof.name + " " + std::to_string(proof.draws) + "\n";
 			for (const Action& action : proof.actions)
 			{
-				char number[32];
-				snprintf(number, sizeof(number), "%.9g", (double)action.strength);
-				out += "last_word " + WritePiece(action.piece) + " " + number + "\n";
+				out += "last_word " + WritePiece(action.piece) + " " + WriteShort(action.strength) + "\n";
 			}
 			for (const Tokens& question : proof.questions)
 				out += "question" + WriteTokens(question);
@@ -250,10 +378,26 @@ namespace Pulse
 			return false;
 		action.piece.kind = (PieceKind)found;
 		words >> action.piece.layer;
-		if (action.piece.kind != PIECE_SHARED)
+		if (action.piece.kind != PIECE_SHARED && words.peek() == ' ')
 			words >> action.piece.index;
+		if (words.peek() != ' ') // "0.5" is not the piece 0 with a strength of .5.
+			return false;
 		words >> action.strength;
 		return (bool)words;
+	}
+
+	inline bool ReadDistortion(std::istringstream& words, bool adds, Distortion& d)
+	{
+		std::string matrix, up, read;
+		if (!(words >> d.layer >> matrix >> d.strength >> d.rank >> up) || !ReadBits(up, d.up) || (adds && (!(words >> read) || !ReadBits(read, d.read))))
+			return false;
+		for (int i = 0; i < 4; i++)
+			if (matrix == MATRIX_NAMES[i])
+			{
+				d.matrix = (Matrix)i;
+				return true;
+			}
+		return false;
 	}
 
 	// All or nothing: with an error `circuits` stays as it was.
@@ -297,6 +441,18 @@ namespace Pulse
 				good = ReadLineTokens(words, read.back().between) && read.back().between.size() == 2;
 			else if (what == "stop" && open)
 				good = words >> read.back().stop && read.back().stop >= 0;
+			else if (what == "always" && open)
+			{
+				Action action;
+				good = ReadAction(words, action);
+				read.back().always.push_back(action);
+			}
+			else if ((what == "remove" || what == "add") && open)
+			{
+				Distortion distortion;
+				good = ReadDistortion(words, what == "add", distortion);
+				read.back().distortions.push_back(distortion);
+			}
 			else if (what == "question" && open && !read.back().proofs.empty())
 			{
 				read.back().proofs.back().questions.emplace_back();
@@ -318,7 +474,7 @@ namespace Pulse
 			words.clear();
 			if (!good || words >> rest)
 			{
-				error = "line " + std::to_string(number) + " is not of a compiled Pulse file: " + line;
+				error = "line " + std::to_string(number) + " is not of a compiled Pulse file: " + line.substr(0, 80);
 				return false;
 			}
 		}
@@ -433,6 +589,8 @@ namespace Pulse
 	//	bool DrawPieces(Text&, const Group&, const std::vector<Action>& rest, std::mt19937&, Group& drawn)
 	//	     one for each, like it and in no use here
 	//	bool ReadAnswer(Text&, const std::vector<Action>&, uint32_t words, int32_t stop, Tokens& answer, std::string& error)
+	//	bool TurnOn(Engine&, const Circuit&, std::string& error)  the distortions and the `always` pieces, for the texts opened next
+	//	void TurnOff(Engine&)                                     the model as it was
 	//
 	// One proof on one text. The rest of the circuit stays on. False: the engine failed; the verdict is not one.
 	// needAll: every piece has to act on this word. If not, the ones that act are the ones proved.
@@ -564,16 +722,24 @@ namespace Pulse
 		report.chance = std::min(1.0, (double)count / report.needed / (proof.draws + 1)); // Markov: holds in 1 of draws + 1 questions on average.
 	}
 
-	// All of it: each proof on its questions, or on `text` if it has none, and the protected answers.
 	template <class Engine>
-	bool ProveCircuit(Engine& engine, Circuit& circuit, const Tokens& text, uint32_t seed, Report& report, std::string& error)
+	bool ReadKept(Engine& engine, const Circuit& circuit, const std::vector<Action>& actions, Tokens AnswerReport::*side, Report& report, std::string& error)
 	{
-		report = Report{};
-		circuit.proven = false;
-		if (!CheckCircuit(circuit, error))
-			return false;
+		report.kept.resize(circuit.kept.size());
+		for (size_t i = 0; i < circuit.kept.size(); i++)
+		{
+			typename Engine::Text open;
+			if (!OpenText(engine, circuit.kept[i].question, {}, open, error) || !ReadAnswer(open, actions, circuit.kept[i].words, circuit.stop, report.kept[i].*side, error))
+				return false;
+		}
+		return true;
+	}
+
+	// Each proof on its questions, or on `text` if it has none.
+	template <class Engine>
+	bool RunProofs(Engine& engine, const Circuit& circuit, const Tokens& text, uint32_t seed, Report& report, std::string& error)
+	{
 		std::mt19937 random(seed);
-		bool all = true;
 		for (const Proof& proof : circuit.proofs)
 		{
 			bool one = proof.questions.empty();
@@ -588,16 +754,38 @@ namespace Pulse
 					return false;
 			}
 			JudgeProof(proof, now);
-			all = all && now.outcome == OUTCOME_HOLDS;
 		}
-		for (const Kept& other : circuit.kept)
+		return true;
+	}
+
+	// The proofs, with what the circuit leaves in the weights already there, and the answers to keep, without and with all of it.
+	// At the end the model is as it was, also after an error.
+	template <class Engine>
+	bool ProveCircuit(Engine& engine, Circuit& circuit, const Tokens& text, uint32_t seed, Report& report, std::string& error)
+	{
+		report = Report{};
+		circuit.proven = false;
+		if (!CheckCircuit(circuit, error))
+			return false;
+		if (circuit.proofs.empty() && circuit.kept.empty())
 		{
-			typename Engine::Text open;
-			report.kept.emplace_back();
-			AnswerReport& now = report.kept.back();
-			if (!OpenText(engine, other.question, {}, open, error) || !ReadAnswer(open, {}, other.words, circuit.stop, now.before, error)
-				|| !ReadAnswer(open, ListActions(circuit), other.words, circuit.stop, now.after, error))
-				return false;
+			error = circuit.name + " has nothing to prove: no Prove and no Keep";
+			return false;
+		}
+		if (!ReadKept(engine, circuit, {}, &AnswerReport::before, report, error))
+			return false;
+		if (IsSteady(circuit) && !TurnOn(engine, circuit, error))
+			return false;
+		bool good = RunProofs(engine, circuit, text, seed, report, error) && ReadKept(engine, circuit, ListActions(circuit), &AnswerReport::after, report, error);
+		if (IsSteady(circuit))
+			TurnOff(engine);
+		if (!good)
+			return false;
+		bool all = true;
+		for (const ProofReport& proof : report.proofs)
+			all = all && proof.outcome == OUTCOME_HOLDS;
+		for (AnswerReport& now : report.kept)
+		{
 			if (now.before != now.after)
 				now.changedAt = (int32_t)(std::mismatch(now.before.begin(), now.before.end(), now.after.begin(), now.after.end()).first - now.before.begin());
 			all = all && now.changedAt < 0;
