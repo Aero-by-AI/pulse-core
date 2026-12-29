@@ -1,6 +1,6 @@
 # The compiled file
 
-[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · **The compiled file** · [Pulse in C++](cpp.md)
+[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · **The compiled file** · [Pulse Core in C++](cpp.md)
 
 `pulse.py compile` writes a `.circuit` file: plain text, one instruction per line, nothing left to calculate. An engine needs only this file. This program:
 
@@ -35,18 +35,49 @@ end
 | --- | --- |
 | `pulse 1` | The version of the format. Always the first line |
 | `circuit NAME` | Opens a circuit |
+| `always KIND LAYER INDEX STRENGTH` | One piece, changed in every word |
+| `remove LAYER all STRENGTH 1 DIRECTION` | `Remove`, or `Reinforce` with the strength below 0. The direction has size 1 |
 | `between A B` | The two words of `Between`, as token numbers |
-| `stop N` | The token that ends an answer. Written when there is a `Keep` |
+| `stop N` | The token that ends an answer. Written when the program was compiled with a tokenizer and something may change an answer |
 | `prove NAME DRAWS` | Opens a proof. The next `last_word` and `question` lines belong to it |
 | `last_word KIND LAYER INDEX STRENGTH` | One piece, changed on the last word. `KIND` is `head`, `expert` or `shared`; `shared` has no `INDEX` |
 | `question N N N ...` | One question of the proof, as token numbers |
 | `keep WORDS N N N ...` | One question whose answer must not change in the first `WORDS` words |
+| `signal LAYER DIRECTION` | One signal. They are counted from 0 and come before the rules |
+| `rule WAIT LAST FADE once` or `again` | Opens a rule, with its times. `LAST` 0 is to the end. The next lines belong to it |
+| `when SIGNAL above LIMIT`, or `below` | A condition. All of them have to hold. None: from the first word of the answer |
+| `scale KIND LAYER INDEX BASE` | One piece, with this strength |
+| `push LAYER DIRECTION BASE` | A push along the direction |
+| `skip LAYER` | A layer without its experts |
+| `end_of thinking OPEN N N ...` | Closes the thinking: the token that opens it, and the ones to write |
+| `end_of answer N` | Ends the answer: the token to write |
 | `end` | Closes the circuit |
 
 - A file has one or more circuits, one after the other.
-- `between`, `stop`, `question` and `keep` appear only in programs that use questions, `Between` or `Keep`.
+- A direction is written with 8 letters for each number: the bits of the 32-bit number, in hexadecimal, so nothing is lost. For a model with 2048 numbers between layers, it is a line of 16,384 letters.
+- A strength that follows a signal has two more numbers after `BASE`: `GAIN SIGNAL`. The strength in each word is `BASE + GAIN × signal`.
+- There is also `add LAYER MATRIX STRENGTH RANK UP READ`, which adds something new to one matrix (`attn`, `ssm` or `shared`): `W = W + STRENGTH × UPᵀ READ`. It has no word in the language and is written [from C++](cpp.md#functions).
 - The strength has up to 9 significant digits, enough to give back the same 32-bit number.
 - `#` starts a comment, and empty lines are skipped.
+
+## With rules
+
+[`rules.pulse`](../examples/rules.pulse), compiled with the invented direction of the examples, which has only 4 numbers for each layer:
+
+```
+pulse 1
+circuit WhileItAnswers
+signal 16 bf0009e2bea3706ebf469890be5bf3a8
+rule 0 8 4 again
+when 0 above 0.349999994
+scale expert 20 7 0
+push 18 3e805ddbbf538a773eea14b0be59ef95 -0.300000012
+rule 0 0 0 again
+scale head 24 2 1 -2 0
+rule 0 20 0 again
+skip 31
+end
+```
 
 ## With questions
 
@@ -69,6 +100,8 @@ Token numbers belong to one vocabulary. A file with any of these lines serves on
 
 ## Reading it
 
-The reader accepts the whole file or nothing. It refuses, with the number of the line, whatever it does not know, and it checks each circuit with the same rules as the compiler: no piece without a proof, no piece changed twice, no strength of 1, at least 5 draws.
+The reader accepts the whole file or nothing. It refuses, with the number of the line, whatever it does not know, and it checks each circuit with the same rules as the compiler: no piece on the last word without a proof, no piece changed twice, no strength of 1, at least 5 draws, every direction with size 1.
+
+[`Pulse.h`](../src/Pulse.h) reads files without rules, with `ReadCircuits`. [`Signals.h`](../src/Signals.h) reads all of them, with `ReadRuledCircuits`.
 
 So a file written by hand, or by another program, has to follow the rules too.

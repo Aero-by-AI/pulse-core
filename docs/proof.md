@@ -1,10 +1,13 @@
 # The proof
 
-[Back to the README](../README.md) · [The language](language.md) · **The proof** · [The compiled file](circuit-file.md) · [Pulse in C++](cpp.md)
+[Back to the README](../README.md) · [The language](language.md) · **The proof** · [The compiled file](circuit-file.md) · [Pulse Core in C++](cpp.md)
 
 Turning a piece of a model off nearly always changes something, and that alone does not show that the piece matters. The proof asks a harder question: does this group move the answer more than other groups like it, pushed just as hard?
 
-It is part of the language. A circuit that changes a piece without a `Prove` does not compile, and the engine refuses to connect a circuit that did not pass.
+It is part of the language. A circuit that changes a piece `At(LastWord)` without a `Prove` does not compile.
+
+> [!IMPORTANT]
+> The proof is only for the pieces changed `At(LastWord)`. `Remove`, `Reinforce`, `At(Always)` and the rules have no proof against random draws yet: for them there is only [`Keep`](#over-several-questions), which looks for damage in other answers and does not show that the change does what you wanted. If the circuit also distorts the weights, the proof of the pieces runs with the distortion in. The rules stay out of it.
 
 ## What is measured
 
@@ -50,7 +53,7 @@ With `Prove(group, Random(n), questions)`, the proof is made on each question an
 - a question that is `untested` does not count in favour. If those questions are what is missing to pass, the whole proof is `untested`;
 - an expert may simply not act on a question. There the proof uses the pieces that acted, and if none did, that question fails.
 
-`Keep(questions, words)` is the other half: with the circuit on, the answers to these questions have to come out the same, word by word. One different word is enough to refuse the circuit.
+`Keep(questions, words)` is the other half, and works for any circuit: with the circuit on, the answers to these questions have to come out the same, word by word. One different word is enough to refuse the circuit.
 
 ## How much luck is left
 
@@ -77,7 +80,7 @@ Two measurements are there to be read and do not enter the decision:
 
 ## What the proof does not say
 
-- **What the circuit means.** In the [first result](../README.md#first-result-on-a-real-model), the pieces looked like they held a fact and held a spelling.
+- **What the circuit means.** In the [first result](../README.md#results-on-a-real-model), the pieces looked like they held a fact and held a spelling.
 - **That it works in other texts.** With one text, the proof is about that text. Use questions that did not help to choose the pieces.
 - **What happens after the first word.** Only `Keep` looks further, and only at the questions you give it.
 - **Which part of the effect belongs to the rest of the model.** Once a piece is off, the later layers react: other experts are chosen, and normalisations change. The proof measures the effect with all of that included.
