@@ -1,52 +1,69 @@
-<p align="center"><img src="docs/banner.svg" alt="Pulse: a language for programming circuits inside a language model" width="100%"></p>
+<p align="center"><img src="docs/banner.svg" alt="Pulse Core: a language for programming circuits inside a language model" width="100%"></p>
 
 <p align="center">
 <img alt="status: experimental" src="https://img.shields.io/badge/status-experimental-ffa64d">
 <img alt="Python and C++, standard library only" src="https://img.shields.io/badge/Python%20and%20C%2B%2B-standard%20library%20only-3a7bd5">
-<img alt="weights: never changed by a circuit" src="https://img.shields.io/badge/weights-never%20changed%20by%20a%20circuit-5fe08a">
-<img alt="every circuit needs a proof" src="https://img.shields.io/badge/every%20circuit-needs%20a%20proof-5fd0ff">
+<img alt="circuits go in and come out of a loaded model" src="https://img.shields.io/badge/circuits-go%20in%20and%20come%20out-5fe08a">
 <a href="https://www.paypal.com/donate?hosted_button_id=W2V4UD4SEXW6J"><img alt="donate with PayPal" src="https://img.shields.io/badge/donate-PayPal-0070ba?logo=paypal&logoColor=white"></a>
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
 </p>
 
-**Pulse** is a small programming language, in the style of C++, for changing how a language model works while it runs. You name pieces of the model (attention heads, memory heads, experts), say when they act and with what strength, and write how the effect must be proved. The result is a **circuit**. The weights stay as they are.
+**Pulse Core** is a small programming language, in the style of C++, for changing a language model directly. You write with names and arithmetic, and the compiler turns the program into what the model understands: distortions of its weights, changes in the strength of its pieces, and rules that act while it answers. It is like compiling to a binary, except that the processor is the model.
+
+The result is a **circuit**. It goes into the loaded model when you want, and it comes out when you want, leaving the weights as they were. The file of the model is never written.
 
 ```cpp
-Circuit Fact1
-{
-	Group key = { Expert(38, 125), Expert(37, 188), Shared(36) };
+Concept wrong = Region("example");                  // a direction measured in the model
 
-	At(LastWord)
+Circuit Guard
+{
+	Remove(16, wrong);                              // layer 16 stops writing along it
+	Reinforce(15, wrong, 0.5f);                     // layer 15 writes half as much again
+	At(Always) { Scale(Expert(20, 7), 0.5f); }      // this expert works at half strength
+
+	Signal seen = Along(18, wrong);                 // if layer 18 points that way while it answers,
+	When(seen > 0.35f, Last(8), Fade(4))            // for 8 words, and leaving little by little in 4,
 	{
-		Scale(key, 0.0f);
+		Scale(Expert(24, 3), 0.0f);                 // this other expert is off
 	}
-	Prove(key, Random(5));
 }
 ```
 
-It reads: on the last word of the text, turn these three pieces off, and prove that they are the ones that matter, against 5 groups of other pieces drawn at random.
-
 > [!NOTE]
-> Here you can write, check and compile circuits. To **run** one on a model you need an engine, and there is no public one yet: ours is not in this repository. You can connect your own with the [six functions](docs/cpp.md#connecting-an-engine) of the C++ library. See [Where it stands](#where-it-stands).
+> Here you can write, check and compile circuits. To **run** one on a model you need an engine, and there is no public one yet: ours is not in this repository. You can [connect your own](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
 
-[Why](#why) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [First result](#first-result-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
+[Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
 ## Why
 
+- **Act on the model itself.** Not on the prompt, and without training: a circuit changes what the layers write.
+- **In and out.** A circuit is a file apart. Several can be in at the same time, and each one leaves without touching the others.
 - **Say what you did.** An experiment inside a model usually lives in a script full of indices. A circuit is a short text that another person can read, edit and run again.
-- **No claim without a control.** Turning pieces off nearly always changes something. A circuit that changes a piece without a proof does not compile.
-- **Let the measurements write the code.** Pulse can write the program from the trace of an answer. You read it and edit it.
-- **Leave the model alone.** A circuit acts while the model runs. Nothing is written to the file or to the loaded weights.
+- **Let the measurements write the code.** Pulse Core can write the program from the trace of an answer, or from a case of [live-weights](https://github.com/Aero-by-AI/live-weights). You read it and edit it.
+- **Ask for a control.** Turning pieces off nearly always changes something. The language can demand a proof against pieces drawn at random.
+
+## What a circuit can hold
+
+A circuit can mix these four, in any order:
+
+| | Words | What changes | How to check it |
+| --- | --- | --- | --- |
+| **The weights** | `Remove`, `Reinforce` | The matrices of a layer that write into the model, while the circuit is in | `Keep` |
+| **The pieces, in every word** | `At(Always)` | The strength of heads and experts | `Keep` |
+| **The pieces, on the last word** | `At(LastWord)` | The same, only on the word that decides the answer | `Prove`, which is mandatory here, and `Keep` |
+| **Rules** | `When`, `At(FirstWord)` | What the model does in each word of the answer: pieces, pushes, layers left out, the end of the thinking or of the answer | `Keep` |
+
+`Keep` demands that the answers to other questions stay the same. Only `At(LastWord)` has a proof against random pieces: for the weights and for the rules there is none yet.
 
 ## Try it
 
 Clone the repository and run, with Python 3 (tested on 3.14). There is nothing to install and no model to download:
 
 ```
-python pulse.py compile examples/fact.pulse
+python pulse.py compile examples/guard.pulse --directions examples/directions
 ```
 
-It prints the compiled circuit. Change something in the program, such as removing the `Prove` line, and compile again to see an error.
+It prints the compiled circuit. Change something in the program, such as `Remove(16, wrong)` to `Remove(16, wrong, 9.0f)`, and compile again to see an error. The direction of this example is invented, so that it compiles; for a real one, see [Directions](docs/language.md#directions).
 
 The tests also need no model: `python tests/test_language.py`.
 
@@ -58,8 +75,18 @@ The tests also need no model: `python tests/test_language.py`.
 | `Expert(layer, index)` | One expert of a mixture-of-experts layer |
 | `Shared(layer)` | The expert that every word goes through in that layer |
 | `Group` | Several pieces. `{ }` is empty and `+` joins |
+| `Concept x = Region("name")` | A direction measured in the model, one for each layer. Directions can be added and subtracted |
+| `Remove(layer, x, strength)` | The layer no longer writes along the direction. 1, or nothing, takes all of it out; 2 turns it around |
+| `Reinforce(layer, x, strength)` | The opposite: the layer writes more of it |
+| `At(Always) { }` | When: in every word, while the circuit is in |
 | `At(LastWord) { }` | When: on the last word of the text, the one that decides the next |
 | `Scale(group, strength)` | 0 turns off, 0.5 is half, 2 doubles, -1 inverts |
+| `Signal s = Along(layer, x)` | How much a layer points along the direction in this word, from -1 to 1 |
+| `When(s > 0.3f, Last(8)) { }` | When: while the signal passes the limit, and for 8 words |
+| `At(FirstWord) { }` | When: from the first word of the answer to the end |
+| `Push(layer, x, strength)` | In a rule: pushes the layer along the direction |
+| `Skip(layer)` | In a rule: the experts of the layer are not calculated |
+| `EndThinking()`, `EndAnswer()` | In a rule: closes the thinking, or the answer |
 | `Prove(group, Random(n))` | Demands the proof, against `n` drawn groups |
 | `Prove(group, Random(n), questions)` | The same proof on each of 4 or more questions |
 | `Between("Camb", "Can")` | Measures the distance between these two words |
@@ -83,17 +110,22 @@ Circuit Layer3
 }
 ```
 
-What comes out of the compiler is a short text file, with nothing left to calculate. The first example becomes:
+What comes out of the compiler is a short text file, with nothing left to calculate. That is [`guard.pulse`](examples/guard.pulse), the first program of this page:
 
 ```
 pulse 1
-circuit Fact1
-prove key 5
-last_word expert 38 125 0
-last_word expert 37 188 0
-last_word shared 36 0
+circuit Guard
+always expert 20 7 0.5
+remove 16 all 1 1 bf0009e2bea3706ebf469890be5bf3a8
+remove 15 all -0.5 1 be43e0873f1ac318bf211d75bee6081b
+signal 18 3e805ddbbf538a773eea14b0be59ef95
+rule 0 8 4 again
+when 0 above 0.349999994
+scale expert 24 3 0
 end
 ```
+
+The long numbers are the directions, 8 letters for each number of the model. They are short here because the invented model of the example has only 4.
 
 When something is wrong, the message says the line, the problem and the way out:
 
@@ -103,14 +135,14 @@ line 5: Expert(38, 125) is changed but never proved (add Prove(..., Random(5)))
 
 ## From a measurement to a program
 
-The trace of an answer lists the pieces that pushed it, and how much. Pulse turns that list into a program:
+The trace of an answer lists the pieces that pushed it, and how much. Pulse Core turns that list into a program:
 
 ```
 python pulse.py assemble trace.jsonl -o fact.pulse
 python pulse.py compile fact.pulse -o fact.circuit
 ```
 
-The trace is a [text file that your engine writes](docs/language.md#the-trace). This is the start of a program that Pulse wrote from one of ours, with nothing edited by hand ([the whole file](examples/assembled.pulse)):
+The trace is a [text file that your engine writes](docs/language.md#the-trace). This is the start of a program that Pulse Core wrote from one of ours, with nothing edited by hand ([the whole file](examples/assembled.pulse)):
 
 ```cpp
 // Assembled from the trace d-fact1: 28 words read, seed 1000.
@@ -125,9 +157,11 @@ Circuit DFact1
 		Expert(37, 188), // pushes +0.98, size 0.30
 ```
 
+A case of the Pulse tab of live-weights, where a few layers were loosened or tightened to correct an answer, becomes a program that distorts the weights in the same way: `python pulse.py assemble case.json`.
+
 ## The proof
 
-The proof measures the distance between the chosen word and the runner-up, and how far the circuit moves it. The circuit passes if:
+A change made `At(LastWord)` has to be proved, or the circuit does not compile. The proof measures the distance between the chosen word and the runner-up, and how far the circuit moves it. The circuit passes if:
 
 1. it moves the answer more than **every one** of the drawn groups;
 2. this still holds with the strength 20% lower and 20% higher, to the same side.
@@ -136,9 +170,13 @@ Each drawn piece is of the same kind and about the same size as the one it repla
 
 With `n` draws, a group that has nothing special passes by luck at most 1 time in `n + 1`: 1 in 6 with 5 draws, 1 in 20 with 19. Details and limits in [The proof](docs/proof.md).
 
-## First result on a real model
+## Results on a real model
 
-Measured on 28 December 2026 on [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), on the CPU. The question was "Qual é a capital da Austrália? Responda só com o nome." ("What is the capital of Australia? Answer with the name only."). The circuit is [`assembled.pulse`](examples/assembled.pulse): the 8 pieces that the trace pointed at, turned off on the last word.
+All of them on [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), with our engine, on the CPU, on 28 December 2026.
+
+### Pieces off on the last word, one text
+
+The question was "Qual é a capital da Austrália? Responda só com o nome." ("What is the capital of Australia? Answer with the name only."). The circuit is [`assembled.pulse`](examples/assembled.pulse): the 8 pieces that the trace pointed at, turned off on the last word.
 
 | How far it moved the answer | |
 | --- | --- |
@@ -152,30 +190,48 @@ Measured on 28 December 2026 on [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen
 The verdict was `holds`: without the circuit the first word won by 3.42, and with it the other word wins by 5.73.
 
 - **What the circuit holds is a spelling, not a fact.** The two words in dispute are "Camb" and "Can", the starts of *Camberra* and *Canberra*, two ways of writing the same city in Portuguese.
-- **It is one text,** the same one the pieces came from, and only the first word of the answer was measured. It does not say that the circuit works in other sentences.
 - **The first run gave no verdict.** The proof stopped at the third draw, because `Shared(39)` had only two fair substitutes and the next one was too small. After seeing that, the library was changed to draw again when a group is unfair. The change looks only at the size of the pieces, and the rule for passing stayed the same.
 - **`Shared(39)` has a weak control,** for the same reason: it was always replaced by one of the same two pieces.
+
+### The same pieces, over 8 new questions
+
+The circuit was **refused**, for what it does to other answers:
+
+- **The spelling:** it held in 7 of 8 questions, and needed 6. The most that luck could explain is 6.7%.
+- **The answers to keep:** 6 of 8 stayed the same, and all 8 had to. One changed at the 14th word, with the same meaning; a greeting became another greeting.
+
+So the pieces hold that spelling in different questions, and they do other things too. We did not measure whether 8 random pieces would also change those two answers.
+
+### Five layers distorted, one question
+
+Written before running: with the circuit in, the answer should bring a number that it did not bring before; with a random direction, it should not; and after it comes out, the answer should be the same as at the start.
+
+- **In and out works.** The circuit changed 10 matrices in memory and changed the answer. After it came out, the 90 words read were the same as before it went in. The same happened with the random directions.
+- **That it corrects the answer was not shown.** The model already gave the number without the circuit, so there was nothing to correct, and the random directions, a single draw, changed the answer too.
+
+The rules (`When`, `At(FirstWord)`) have not run on a full model yet, only on tiny ones.
 
 ## Where it stands
 
 | Part | State |
 | --- | --- |
-| The language and its compiler | Works, and is [here](compiler). 702 checks in [`tests`](tests) |
-| The C++ library ([`Pulse.h`](src/Pulse.h)) | Works, and is here. Tested on an invented engine with known answers ([`tests`](tests)) and, with our engine, on tiny models |
-| Proof on one text | Ran on the full model: the result above |
-| Proof over several questions, `Between` and `Keep` | Tested only on tiny models |
+| The language and its compiler | Works, and is [here](compiler). 1,659 checks in [`tests`](tests) |
+| The C++ libraries ([`Pulse.h`](src/Pulse.h) and [`Signals.h`](src/Signals.h)) | Work, and are here. Tested without a model ([`tests`](tests)) and, with our engine, on tiny models |
+| `At(LastWord)`, `Prove`, `Between` and `Keep` | Ran on the full model: the results above |
+| `Remove`, `Reinforce` | Ran on the full model: went in, changed the answer and came out clean. A correction was not shown yet |
+| `At(Always)` | Tested only on tiny models |
+| Rules: `When`, `At(FirstWord)`, `Push`, `Skip` and the stops | Tested only on tiny models |
 | Engine | One, of our own, which is not public. It runs on the CPU |
-| Tokenizer | Not included. Programs with questions, `Between` or `Keep` are checked, but to compile them you [connect the tokenizer of the model](docs/language.md#with-questions) |
+| Tokenizer | Not included. Programs with questions, `Between`, `Keep` or a stop are checked, but to compile them you [connect the tokenizer of the model](docs/language.md#with-the-tokenizer) |
 
 **What does not exist yet:**
 
-- **Routes:** reading a signal in one layer and acting in another.
-- **Conditions:** acting only when the state of the model asks for it.
-- **Other moments:** there is only `LastWord`.
+- **A proof for the weights:** draws of random directions of the same size, like the ones of the pieces.
+- **A proof for the rules:** the draws only see the last word of the question, and the rules act in the answer.
 - **Proof of a whole answer:** the proof looks at the first word of the answer. `Keep` is what looks furthest.
 - **GPU.**
 
-Pulse is young: words and file format may still change.
+Pulse Core is young: words and file format may still change.
 
 ## Documentation
 
@@ -184,12 +240,12 @@ Pulse is young: words and file format may still change.
 | [The language](docs/language.md) | Every word, type and rule, and the error messages |
 | [The proof](docs/proof.md) | How it is measured, when it passes, what luck can still do |
 | [The compiled file](docs/circuit-file.md) | The `.circuit` format, line by line |
-| [Pulse in C++](docs/cpp.md) | The library, and how to connect another engine |
+| [Pulse Core in C++](docs/cpp.md) | The libraries, and how to connect another engine |
 | [Examples](examples) | Programs that compile, one idea in each |
 
 ## Is this the Pulse tab of live-weights?
 
-No. The **Pulse tab** of [live-weights](https://github.com/Aero-by-AI/live-weights) searches for the smallest edit of the weights that corrects an answer. **Pulse, the language,** describes circuits and does not touch the weights. They share the name and the author.
+No, but they work together. The **Pulse tab** of [live-weights](https://github.com/Aero-by-AI/live-weights) searches for the smallest edit of the weights that corrects an answer. **Pulse Core** is the language in which a change is written, kept, mixed with others, put in and taken out. A case found in the tab can be [turned into a program](docs/language.md#command-line).
 
 ## Related work
 
@@ -197,7 +253,7 @@ No. The **Pulse tab** of [live-weights](https://github.com/Aero-by-AI/live-weigh
 - [NNsight](https://github.com/ndif-team/nnsight) ([paper](https://arxiv.org/abs/2407.14561)): reads and changes the inside of PyTorch models from Python code.
 - [TransformerLens](https://github.com/TransformerLensOrg/TransformerLens): hooks on every activation of many open models.
 
-These are libraries for Python. Pulse is a language of its own, compiled to a plain file, in which the control is part of the program.
+These are libraries for Python. Pulse Core is a language of its own, compiled to a plain file, in which the control can be part of the program.
 
 ## Other tools by Josué Iñaki Pico (Aero-by-AI)
 
@@ -215,13 +271,14 @@ These are libraries for Python. Pulse is a language of its own, compiled to a pl
 
 ## Credits
 
-**Pulse** is created and maintained by [Josué Iñaki Pico (Aero-by-AI)](https://github.com/Aero-by-AI).
+**Pulse Core** is created and maintained by [Josué Iñaki Pico (Aero-by-AI)](https://github.com/Aero-by-AI).
 
 | Here | From |
 | --- | --- |
-| Turning a piece off to see what it does | Ablation, a known technique in the study of neural networks |
+| Turning a piece off, or taking a direction out of the weights | Ablation, a known technique in the study of neural networks |
+| Pushing a layer along a direction | Activation steering, a known technique |
 | Comparing with groups drawn at random | The random control, a known statistical technique |
-| The model of the first result | [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by Qwen |
+| The model of the results | [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) by Qwen |
 
 ## Support this project
 
