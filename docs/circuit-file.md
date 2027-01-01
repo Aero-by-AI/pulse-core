@@ -61,6 +61,7 @@ end
 - There is also `add LAYER MATRIX STRENGTH RANK UP READ`, which adds something new to one matrix (`attn`, `ssm` or `shared`): `W = W + STRENGTH × UPᵀ READ`. It has no word in the language and is written [from C++](cpp.md#functions).
 - The strength has up to 9 significant digits, enough to give back the same 32-bit number.
 - `#` starts a comment, and empty lines are skipped.
+- `# model ...` is a comment that [Demiurge](https://github.com/Aero-by-AI/demiurge) writes and reads: [the mark of the model](#the-mark-of-the-model).
 
 ## With rules
 
@@ -98,7 +99,28 @@ keep 24 248045 846 198 ...
 end
 ```
 
-Token numbers belong to one vocabulary. A file with any of these lines serves only models with the same one. A file without them serves any model that has those pieces, though the same numbers mean other pieces there.
+Token numbers belong to one vocabulary. A file with any of these lines serves only models with the same one. A file without them serves any model that has those pieces, though the same numbers mean other pieces there. That is why Demiurge asks for the mark below.
+
+## The mark of the model
+
+A circuit made for one model fits another of the same size with no error, and does something else there. So, since 1 January 2027, [Demiurge](https://github.com/Aero-by-AI/demiurge) only takes a circuit that says which model it is for. The mark is a line before the first `circuit`:
+
+```
+# model MODEL FILE name of the model
+```
+
+`MODEL` and `FILE` are two numbers of 16 hexadecimal digits that Demiurge calculates from the file of the model. The compiler does not open the model, so **a circuit that was just compiled has no mark, and Demiurge refuses it until you say that it is of the open model**:
+
+| Where | Mark the file | Use it once, without the mark |
+| --- | --- | --- |
+| Panel | `/stamp NAME`, then `/inject NAME`. The file goes in `demiurge_kit/circuits` | |
+| Engine | `stamp FILE`, then `pulse FILE` | `pulse FILE model=any` |
+
+- Mark it only if its pieces, directions and words came from that model. The mark says where the circuit belongs. It does not prove that it works.
+- A file may have several marks, one for each model where it was tried.
+- In another file of the same model (another compression, or a fine-tune with the same name) the circuit goes in, and Demiurge warns you.
+- The request of a memory circuit (`remember`) has no weights and needs no mark. The memory made from it already comes out marked.
+- `Pulse.h` and `Signals.h` skip the line, as any comment. Another engine does not need it.
 
 ## Reading it
 
