@@ -89,6 +89,8 @@ python pulse.py compile examples/guard.pulse --directions examples/directions
 
 It prints the compiled circuit. Change something in the program, such as `Remove(16, wrong)` to `Remove(16, wrong, 9.0f)`, and compile again to see an error. The direction of this example is invented, so that it compiles; for a real one, see [Directions](docs/language.md#directions).
 
+To run a circuit in [Demiurge](https://github.com/Aero-by-AI/demiurge), mark it first with the model it was made for: `/stamp NAME` in the panel. Since 1 January 2027, Demiurge refuses a circuit without [the mark of the model](docs/circuit-file.md#the-mark-of-the-model).
+
 The tests also need no model: `python tests/test_language.py`.
 
 ## The language in one minute
