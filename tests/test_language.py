@@ -216,6 +216,8 @@ CASES = Directions(FOLDER.name)
 
 
 def bent(body, top=TOP):
+    if 'Keep(' not in body:
+        body += '\nKeep({ "x" });'
     return pulse.write_circuits(pulse.compile_program(f'{top}Circuit A\n{{\n{body}\n}}\n', CASES.names), Words(), CASES)
 
 
@@ -230,7 +232,7 @@ def bits(name, layer):
 
 def gives(body, *lines):
     try:
-        got = [x for x in bent(body).splitlines()[2:-1] if not x.startswith('stop ')]
+        got = [x for x in bent(body).splitlines()[2:-1] if not x.startswith(('stop ', 'keep '))]
     except pulse.SourceError as e:
         got = [str(e)]
     check(got == list(lines), f'{body}\n  wanted {lines}\n  came   {got}')
@@ -242,15 +244,38 @@ def refuses(body, part, line, top=TOP):
 
 
 def test_weights():
+    for command in ('Remove(3, a);', 'At(Always) ' + REST, 'At(FirstWord) ' + REST):
+        refuses(command, 'has no Keep', 3)
+    refuses('Remove(3, a); Route(3, a, b);', 'nothing is left', 5)
+    refuses('Remove(3, a); Reinforce(3, -2 * a);', 'already changes', 5)
+    refuses('At(Always) ' + REST + ' When(Along(3, a) > 0.1f) ' + REST, 'also changed At(Always)', 5)
+    refuses('At(FirstWord) { Push(3, a, 500); }', 'out of range', 5)
+    plan = pulse.compile_program(in_circuit('When(Along(7, a) > 0.2f, Once) ' + REST + ' Keep({ "x" });', TOP))
+    check('next word' in plan['warnings'][0][1], 'late rule')
+    for order in ('ab', 'ba'):
+        result = bent(''.join(f'Remove(3, {name});' for name in order))
+        vector = list(range(HIDDEN))
+        for line in result.splitlines()[3:5]:
+            kind, _, _, strength, _, up, start = line.split()
+            check(kind == 'route', line)
+            amount = float(strength) * sum(x*y for x, y in zip(vector, struct.unpack('>8f', bytes.fromhex(start))))
+            vector = [x + amount*y for x, y in zip(vector, struct.unpack('>8f', bytes.fromhex(up)))]
+        for name in order:
+            check(abs(sum(x*y for x, y in zip(vector, unit(TABLES[name][3])))) < 1e-5, result)
     gives('Remove(4, a);', f"remove 4 all 1 1 {bits('a', 4)}")
     gives('Remove(4, a, 2);\nReinforce(5, b, 0.5f);', f"remove 4 all 2 1 {bits('a', 4)}", f"remove 5 all -0.5 1 {bits('b', 5)}")
     gives('for (int i = 0; i < 2; i++) { Remove(i, -3.0f * a); }', *(f"remove {i} all 1 1 {struct.pack('>8f', *(-v for v in unit(TABLES['a'][i]))).hex()}" for i in range(2)))
     mixed = unit([x - 0.5 * y for x, y in zip(unit(TABLES['a'][3]), unit(TABLES['b'][3]))])
-    came = struct.unpack('>8f', bytes.fromhex(bent('Remove(3, a - 0.5f * b);').split()[-2]))
+    came = struct.unpack('>8f', bytes.fromhex(bent('Remove(3, a - 0.5f * b);').splitlines()[3].split()[-1]))
     check(max(abs(x - y) for x, y in zip(came, mixed)) < 1e-6, 'a sum of concepts')
     gives('At(Always) { Scale({ Expert(3, 7), Shared(2) }, 0.5f); }', 'always expert 3 7 0.5', 'always shared 2 0.5')
     check(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);') == ['2*a - 0.25*b 0 Along(3, 1*a) > 0.25'], str(printed_with('Print(2 * a - b / 4, a - a, Along(3, a) * 2 > 0.5f);')))
     gives('Route(4, a, b, 0.5f);\nRemove(4, a);', f"route 4 all 0.5 1 {bits('b', 4)} {bits('a', 4)}", f"remove 4 all 1 1 {bits('a', 4)}")
+    for between in ('', 'Route(3, b, -1 * b);', 'Route(4, b, a);'):
+        refuses('Remove(3, a); ' + between + ' Route(3, a, b);', 'nothing is left', 5)
+    for back in ('a', 'a + b'):
+        errors = pulse.check_program(f'{TOP}Circuit A\n{{\nRemove(3, a); Route(3, b, {back}); Route(3, a, b); Keep({{ "x" }});\n}}\n', CASES.names)[1]
+        check(errors == [], f'Route put back {back}: {list(map(str, errors))}')
     refuses('Route(3, a, a);', 'needs two different concepts', 5)
     refuses('Route(3, a, b - b);', 'cancelled out', 5)
     refuses('Route(3, a, b, 4.0f);', 'out of range', 5)
@@ -276,7 +301,7 @@ def test_weights():
 
 
 def printed_with(body):
-    return [text for _, text in pulse.compile_program(f'{TOP}Circuit A\n{{\nRemove(1, a);\n{body}\n}}\n')['prints']]
+    return [text for _, text in pulse.compile_program(f'{TOP}Circuit A\n{{\nRemove(1, a); Keep({{ "x" }});\n{body}\n}}\n')['prints']]
 
 
 def test_memory():
@@ -297,11 +322,12 @@ def test_memory():
                        ('At(WakeUp) { Write(m); Skip(1); }', 'only Fire or Write')):
         said = list_errors(in_circuit('Memory m = Remember();\n' + body))
         check(part in said, f'{body}: wanted "{part}", came "{said}"')
-    check('only circuit of its program' in list_errors(in_circuit('At(WakeUp) { Fire(Remember()); }') + 'Circuit B { At(Always) { Scale(Shared(1), 0.5f); } }'), 'a memory beside another circuit')
+    check('only circuit of its program' in list_errors(in_circuit('At(WakeUp) { Fire(Remember()); }') + 'Circuit B { At(Always) { Scale(Shared(1), 0.5f); } Keep({ "x" }); }'), 'a memory beside another circuit')
 
 
 def test_directions():
     def fails(body, part, cases=CASES):
+        body += '\nKeep({ "x" });'
         try:
             pulse.write_circuits(pulse.compile_program(f'{TOP}Circuit A\n{{\n{body}\n}}\n'), Words(), cases)
             check(False, f'accepted: {part}')
@@ -344,7 +370,7 @@ def test_rules():
     gives('At(FirstWord) ' + REST + '\nAt(Always) { Scale(Shared(1), 0.5f); }', 'always shared 1 0.5', 'rule 0 0 0 again', off)
     whole = bent('Group k = { Head(2, 1) };\nAt(LastWord) { Scale(k, 0.0f); }\nProve(k, Random(5));\nRemove(4, a);\nKeep({ "x" });\nAt(FirstWord) ' + REST)
     check([x.split()[0] for x in whole.splitlines()] == ['pulse', 'circuit', 'stop', 'remove', 'prove', 'last_word', 'keep', 'rule', 'scale', 'end'], whole)
-    check([pulse.needs_words(pulse.compile_program(f'Circuit A {{ At(FirstWord) {{ {x}; }} }}')) for x in ('Skip(1)', 'EndAnswer()', 'EndThinking()')] == [False, True, True], 'a stop needs the tokenizer')
+    check([pulse.needs_words(pulse.compile_program(f'Circuit A {{ At(FirstWord) {{ {x}; }} Keep({{ "x" }}); }}')) for x in ('Skip(1)', 'EndAnswer()', 'EndThinking()')] == [True, True, True], 'rules with Keep need the tokenizer')
     gives('Limit x = Along(3, a) > 0.25f;\nWhen(x) ' + REST, A3, 'rule 0 1 0 again', 'when 0 above 0.25', off)
 
 
@@ -423,8 +449,10 @@ def test_case(folder):
         path.write_text(json.dumps(CASE), encoding='utf-8')
         source = from_case.assemble(path)
         check(source.startswith('// Assembled from the case a of the Pulse tab.\n// Question: How many?\n// Right answer: Many.\nCircuit CaseA\n'), source)
-        text = pulse.write_circuits(pulse.compile_program(source, CASES.names), None, CASES)
-        check(text == f"pulse 1\ncircuit CaseA\nremove 3 all 2 1 {bits('a', 3)}\nremove 4 all -2 1 {bits('a', 4)}\nend\n", text)
+        check("has no Keep" in list_errors(source), "a case needs real questions")
+        source = source.replace('// Keep({ "...", "..." }, 24);', 'Keep({ "2+2?" });')
+        text = pulse.write_circuits(pulse.compile_program(source, CASES.names), Words(), CASES)
+        check(text == f"pulse 1\ncircuit CaseA\nstop 5\nremove 3 all 2 1 {bits('a', 3)}\nremove 4 all -2 1 {bits('a', 4)}\nkeep 24 1 10 7\nend\n", text)
         for change, part in (({'ajuste': []}, 'no layer changed'), ({'base': 'x'}, 'starts from another one')):
             path.write_text(json.dumps({**CASE, **change}), encoding='utf-8')
             try:
@@ -524,9 +552,7 @@ def test_command_line():
         code, out, err = run('compile', HERE / 'examples' / 'weights.pulse', '--directions', HERE / 'examples' / 'directions', '--model', model)
         check(code == 1 and out == '' and 'is of another model' in err, f'directions of another model: {out}{err}')
     code, out, err = run('compile', HERE / 'examples' / 'guard.pulse')
-    check(code == 1 and out == '' and 'say where the directions are' in err, err)
-    code, out, err = run('compile', HERE / 'examples' / 'guard.pulse', '--directions', HERE / 'examples' / 'directions')
-    check(code == 0 and out.startswith('pulse 1\ncircuit Guard\nalways expert 20 7 0.5\nremove 16 all 1 1 ') and err == '', err)
+    check(code == 1 and out == '' and '--model' in err, err)
 
 
 if __name__ == '__main__':

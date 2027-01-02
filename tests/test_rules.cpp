@@ -4,7 +4,7 @@
 
 #include <fstream>
 
-#include "../src/Signals.h"
+#include "../src/Judged.h"
 
 using namespace Pulse;
 
@@ -273,6 +273,38 @@ static void TestFile()
 	Check("changes nothing", !CheckRules(nothing, error));
 }
 
+// What the proof said, kept in the file of the circuit.
+static void TestJudged()
+{
+	RuledCircuit ruled;
+	ruled.circuit = MakeCircuit("Marked");
+	Scale(ruled.circuit, { Head(0, 1) }, 0);
+	Prove(ruled.circuit, { Head(0, 1) }, Random(19));
+	const std::string file = "judged_test.circuit", text = "pulse 1\n" + WriteCircuit(ruled.circuit) + "# a comment\n";
+	std::ofstream(file, std::ios::binary) << text;
+	std::string error;
+	Check("never", FindDoubt(ReadJudged(file), ruled, "my model.gguf") == "never proved");
+	for (bool proven : { false, true, true })
+		Check("saves", SaveJudged(file, { { "Marked", SumCircuit(ruled), proven, "my model.gguf" } }, error), error);
+	std::vector<Judged> all = ReadJudged(file);
+	Check("one for each model", all.size() == 1 && all[0].proven && all[0].model == "my model.gguf");
+	Check("proven", FindDoubt(all, ruled, "my model.gguf").empty());
+	Check("another model", FindDoubt(all, ruled, "other.gguf") == "proved only in my model.gguf");
+	std::ifstream in(file, std::ios::binary);
+	std::string now((std::istreambuf_iterator<char>(in)), {});
+	in.close();
+	Check("the rest of the file stays", now == text + WriteJudgedLine(all[0]));
+	std::istringstream again(now);
+	std::vector<RuledCircuit> circuits;
+	Check("still a circuit", ReadRuledCircuits(again, circuits, error) && circuits.size() == 1, error);
+	all[0].proven = false;
+	Check("refused", FindDoubt(all, ruled, "my model.gguf") == "refused by its proof");
+	ruled.circuit.proofs[0].draws = 20;
+	Check("changed", FindDoubt(all, ruled, "my model.gguf") == "changed after its proof");
+	Check("no file", !SaveJudged("not_there/x.circuit", all, error) && !error.empty());
+	std::remove(file.c_str());
+}
+
 // A whole file, with everything a circuit can have. The rules are the last lines before the `end`.
 static void TestWhole(const char* path)
 {
@@ -298,6 +330,7 @@ int main(int count, char** paths)
 	TestRoute();
 	TestStops();
 	TestFile();
+	TestJudged();
 	printf("%d of %d passed\n", g_checks - g_failures, g_checks);
 	return g_failures != 0;
 }

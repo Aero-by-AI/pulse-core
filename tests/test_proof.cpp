@@ -55,7 +55,9 @@ namespace Pulse
 		std::map<int32_t, FakeText> texts;
 		std::vector<std::vector<int32_t>> between; // What was asked, one for each text opened.
 		std::vector<int> in;                       // For each text opened, how many circuits were in the weights.
+		std::vector<bool> stills;                  // For each text opened, whether the one that is in changes nothing.
 		int now = 0;
+		bool still = false;
 		bool refuses = false;
 	};
 
@@ -66,6 +68,7 @@ namespace Pulse
 			return false;
 		engine.between.push_back(between);
 		engine.in.push_back(engine.now);
+		engine.stills.push_back(engine.still);
 		text = engine.texts[tokens[0]];
 		error.clear();
 		return true;
@@ -78,7 +81,17 @@ namespace Pulse
 		return !engine.refuses;
 	}
 
-	inline void TurnOff(FakeEngine& engine) { engine.now--; }
+	inline bool TurnOnStill(FakeEngine& engine, const Circuit& circuit, std::string& error)
+	{
+		engine.still = TurnOn(engine, circuit, error);
+		return engine.still;
+	}
+
+	inline void TurnOff(FakeEngine& engine)
+	{
+		engine.now--;
+		engine.still = false;
+	}
 
 	inline int32_t GetFirstWord(const FakeText& text) { return text.first; }
 
@@ -325,7 +338,7 @@ static void TestSteady()
 	Circuit circuit = MakeTwo(0);
 	Remove(circuit, 3, { 3, 4 }, 1);
 	Keep(circuit, { 2 }, 5);
-	Check("steady", ProveCircuit(engine, circuit, { 1 }, 7, report, error) && circuit.proven && engine.in == std::vector<int>({ 0, 1, 1 }) && engine.now == 0);
+	Check("steady", ProveCircuit(engine, circuit, { 1 }, 7, report, error) && circuit.proven && engine.in == std::vector<int>({ 1, 1, 1 }) && engine.stills == std::vector<bool>({ true, false, false }) && engine.now == 0);
 	Check("size one", Near(circuit.distortions[0].up[0], 0.6) && Near(circuit.distortions[0].up[1], 0.8));
 	Remove(circuit, 3, { 3, 4 }, 1);
 	Check("distort needs a new proof", !circuit.proven);
@@ -343,6 +356,7 @@ static void TestSteady()
 	Check("nothing to prove", CheckCircuit(bare, error) && !ProveCircuit(engine, bare, { 1 }, 7, report, error) && error.find("nothing to prove") != std::string::npos);
 	Keep(bare, { 2 }, 5);
 	Check("only keep", ProveCircuit(engine, bare, {}, 7, report, error) && bare.proven && report.proofs.empty() && report.kept.size() == 1);
+	Check("no matrix, nothing to hold still", engine.in[engine.in.size() - 2] == 0 && engine.in.back() == 1);
 }
 
 static void TestRules()
