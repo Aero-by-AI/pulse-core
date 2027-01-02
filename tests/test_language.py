@@ -18,6 +18,7 @@ import from_case  # noqa: E402
 import from_trace  # noqa: E402
 import pulse_front as pulse  # noqa: E402
 from directions import Directions  # noqa: E402
+from words import Words as ModelWords  # noqa: E402
 
 done, failures = 0, []
 
@@ -288,6 +289,14 @@ def test_memory():
                        ('At(WakeUp) { Fire(32); }', 'write Remember(32)'), ('At(WakeUp) { }', 'changes nothing')):
         said = list_errors(in_circuit('Memory m = Remember();\n' + body))
         check(part in said, f'{body}: wanted "{part}", came "{said}"')
+    for bits, line in (('', '16 32'), (', 32', '32 32'), (', 32, 16', '32 16'), (', 16, 16', '16 16')):
+        check(compiled(in_circuit(f'Memory m = Remember(128);\nAt(WakeUp) {{ Write(m{bits}); }}')) == f'pulse 1\ncircuit A\nremember 128\nwrite {line}\nend\n', f'Write(m{bits})')
+    for body, part in (('Write(m);', 'only works inside At(WakeUp)'), ('At(WakeUp) { Write(m, 8); }', 'the attention in 16 or 32 bits, not 8'),
+                       ('At(WakeUp) { Write(m, 16, 1); }', 'the linear memories in 16 or 32 bits, not 1'), ('At(WakeUp) { Write(m); Fire(m); }', 'already fires a memory'),
+                       ('At(WakeUp) { Fire(m); Write(m); }', 'already wakes a memory'), ('At(WakeUp) { Write(m); }\nKeep({ "a" });', 'has nothing else'),
+                       ('At(WakeUp) { Write(m); Skip(1); }', 'only Fire or Write')):
+        said = list_errors(in_circuit('Memory m = Remember();\n' + body))
+        check(part in said, f'{body}: wanted "{part}", came "{said}"')
     check('only circuit of its program' in list_errors(in_circuit('At(WakeUp) { Fire(Remember()); }') + 'Circuit B { At(Always) { Scale(Shared(1), 0.5f); } }'), 'a memory beside another circuit')
 
 
@@ -304,7 +313,7 @@ def test_directions():
     with tempfile.TemporaryDirectory() as folder:
         write_table(Path(folder) / 'a.npy', 4, 8, 1)
         write_table(Path(folder) / 'b.npy', 4, 6, 1)
-        fails('Remove(3, a);\nRemove(3, b);', 'line 6: "b" is of another model: 4 layers of 6, and the others have 4 of 8', Directions(folder))
+        fails('Remove(3, a);\nRemove(3, b);', 'line 6: "b" is of another model: 4 layers of 6, and here there are 4 of 8', Directions(folder))
         (Path(folder) / 'a.npy').write_bytes(b'nothing')
         fails('Remove(3, a);', 'it is not a .npy file', Directions(folder))
 
@@ -456,6 +465,42 @@ def test_examples_and_pages(folder):
     check(pages >= 15, f'only {pages} programs found in the pages')
 
 
+def write_model(path, layers=4, hidden=8, cut='qwen4'):
+    """the header of a GGUF file with a small vocabulary: each byte is a word, and so are `hi` and the four marks"""
+    shown = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    others = [b for b in range(256) if b not in shown]
+    letter = {b: chr(b) for b in shown} | {b: chr(256 + i) for i, b in enumerate(others)}
+    tokens = [letter[b] for b in range(256)] + ['hi', '<|im_start|>', '<|im_end|>', '<think>', '</think>']
+    text = lambda s: struct.pack('<Q', len(s.encode())) + s.encode()
+    texts = lambda items: struct.pack('<IIQ', 9, 8, len(items)) + b''.join(map(text, items))
+    keys = {'general.architecture': struct.pack('<I', 8) + text('tiny'), 'tiny.block_count': struct.pack('<II', 4, layers), 'tiny.embedding_length': struct.pack('<II', 4, hidden),
+            'tokenizer.ggml.model': struct.pack('<I', 8) + text('gpt2'), 'tokenizer.ggml.pre': struct.pack('<I', 8) + text(cut), 'tokenizer.ggml.tokens': texts(tokens),
+            'tokenizer.ggml.token_type': struct.pack('<IIQ', 9, 5, len(tokens)) + struct.pack(f'<{len(tokens)}i', *[1] * 257, *[3] * 4), 'tokenizer.ggml.merges': texts(['h i'])}
+    path.write_bytes(b'GGUF' + struct.pack('<IQQ', 3, 0, len(keys)) + b''.join(text(k) + v for k, v in keys.items()))
+
+
+def test_model():
+    with tempfile.TemporaryDirectory() as folder:
+        model = Path(folder) / 'tiny.gguf'
+        write_model(model)
+        words = ModelWords(model)
+        hi, start, stop, opens, closes = range(256, 261)
+        check((words.layers, words.hidden, words.stop, words.thinking) == (4, 8, stop, (opens, closes)), 'what the header says')
+        check(words.cut('hi!\n') == [hi, 33, 10] and words.read(words.cut('olá 你好 <think>')) == 'olá 你好 <think>', 'text to numbers and back')
+        check(opens not in words.cut('<think>'), 'the name of a mark inside a text stays text')
+        asked = [start, *b'user\n', hi, stop, 10, start, *b'assistant\n', opens, 10, 10, closes, 10, 10]
+        check(words.ask('hi') == asked, f'the question: {words.ask("hi")}')
+        source = in_circuit('At(Always) { Scale(Shared(1), 0.5f); }\nAt(FirstWord) { EndThinking(); }\nKeep({ "hi" }, 3);')
+        text = pulse.write_circuits(pulse.compile_program(source), words)
+        check(f'stop {stop}\n' in text and f'keep 3 {" ".join(map(str, asked))}\n' in text and f'end_of thinking {opens} {closes} 10 10\n' in text, text)
+        write_model(model, cut='another')
+        try:
+            ModelWords(model)
+            check(False, 'accepted a model that cuts its text in an unknown way')
+        except ValueError as e:
+            check('does not know how the file cuts its text' in str(e), str(e))
+
+
 def test_command_line():
     def run(*args):
         r = subprocess.run([sys.executable, str(HERE / 'pulse.py'), *map(str, args)], capture_output=True, text=True, encoding='utf-8', stdin=subprocess.DEVNULL, timeout=60)
@@ -469,7 +514,15 @@ def test_command_line():
         code, out, err = run('compile', program)
         check(code == 1 and out == '' and err.strip() == 't.pulse: line 4: Expert(3, 7) is changed but never proved (add Prove(..., Random(5)))', err)
     code, out, err = run('compile', HERE / 'examples' / 'spelling.pulse')
-    check(code == 1 and out == '' and 'no errors, but it has questions' in err, err)
+    check(code == 1 and out == '' and 'no errors, but it has questions' in err and '--model' in err, err)
+    with tempfile.TemporaryDirectory() as folder:
+        model, program = Path(folder) / 'tiny.gguf', Path(folder) / 'q.pulse'
+        write_model(model)
+        program.write_text(in_circuit('At(Always) { Scale(Shared(1), 0.5f); }\nKeep({ "hi" }, 3);'), encoding='utf-8')
+        code, out, err = run('compile', program, '--model', model)
+        check(code == 0 and '\nkeep 3 257 ' in out and err == '', f'with --model: {out}{err}')
+        code, out, err = run('compile', HERE / 'examples' / 'weights.pulse', '--directions', HERE / 'examples' / 'directions', '--model', model)
+        check(code == 1 and out == '' and 'is of another model' in err, f'directions of another model: {out}{err}')
     code, out, err = run('compile', HERE / 'examples' / 'guard.pulse')
     check(code == 1 and out == '' and 'say where the directions are' in err, err)
     code, out, err = run('compile', HERE / 'examples' / 'guard.pulse', '--directions', HERE / 'examples' / 'directions')
@@ -486,6 +539,7 @@ if __name__ == '__main__':
     test_errors()
     test_weights()
     test_memory()
+    test_model()
     test_directions()
     test_rules()
     test_rule_errors()
