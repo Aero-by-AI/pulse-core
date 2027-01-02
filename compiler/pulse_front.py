@@ -16,6 +16,7 @@ A circuit can hold four kinds of things:
     When(...) { }, At(FirstWord) { }    rules, decided in each word while the model answers
 
 A memory circuit holds only At(WakeUp) { Fire(...); }: its weights come from a conversation, so the engine finishes it.
+With Write in the place of Fire, what the fire left is kept in a file and written straight from it.
 
 The whole program runs here, at compile time. What is left is a list with nothing to calculate.
 
@@ -39,6 +40,7 @@ MIN_QUESTIONS, MAX_KEPT_WORDS = 4, 200
 MAX_DISTORTION = 3         # strength of Remove, Reinforce and Route
 MAX_RULE_WORDS = 100_000   # in Wait, Last and Fade
 MIN_PLACES, MAX_PLACES = 4, 256
+MEMORY_BITS = (16, 32)
 
 Piece = namedtuple('Piece', 'kind layer index')
 Line = namedtuple('Line', 'base gain signal')                           # base + gain * signal; signal: (layer, ((region, weight), ...)) or None
@@ -528,6 +530,7 @@ WORDS = {
     'Route': ('void', [('Layer', 'layer'), ('Concept', 'from'), ('Concept', 'to'), ('float', 'strength')], 3),
     'Remember': ('Memory', [('int', 'places')], 0),
     'Fire': ('void', [('Memory', 'memory')], 1),
+    'Write': ('void', [('Memory', 'memory'), ('int', 'bits'), ('int', 'linear')], 1),
     'Along': ('Signal', [('Layer', 'layer'), ('Concept', 'concept')], 2),
     'Push': ('void', [('Layer', 'layer'), ('Concept', 'concept'), ('float', 'strength')], 3),
     'Skip': ('void', [('Layer', 'layer')], 1),
@@ -537,7 +540,8 @@ WORDS = {
 }
 STEADY_WORDS = ('Prove', 'Between', 'Keep', 'Remove', 'Reinforce', 'Route')      # in a circuit, never in a rule
 RULE_WORDS = ('Push', 'Skip', 'EndThinking', 'EndAnswer')               # only in a rule
-CIRCUIT_WORDS = ('Scale', 'Fire', *STEADY_WORDS, *RULE_WORDS)
+WAKE_WORDS = ('Fire', 'Write')                                          # only in At(WakeUp)
+CIRCUIT_WORDS = ('Scale', *WAKE_WORDS, *STEADY_WORDS, *RULE_WORDS)
 
 
 # ---------------------------------------------------------------- types
@@ -1044,7 +1048,7 @@ class Runner:
                     self.fail(where, f"'{q}' is also a question of the proof on line {proof['node'].line}", 'keep the answers of other questions')
         self.plan['circuits'].append({
             'name': node.name, 'line': node.line, 'between': self.circuit['between'], 'keep': [k[:2] for k in self.circuit['keep']],
-            'always': [(p, strength) for p, (strength, _) in always.items()], 'distortions': self.circuit['distortions'], 'rules': rules, 'memory': memory and memory[0],
+            'always': [(p, strength) for p, (strength, _) in always.items()], 'distortions': self.circuit['distortions'], 'rules': rules, 'memory': memory and memory[0], 'write': memory and memory[2],
             'proofs': [{'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], 'actions': [(p, changes[p][0]) for p in f['pieces']]}
                        for f in self.circuit['proofs']]})
         self.circuit = None
@@ -1319,8 +1323,8 @@ class Runner:
             self.fail(node, f"'{node.name}' only works inside a Circuit", 'write Circuit Name { ... }')
         if self.rule and node.name in STEADY_WORDS:
             self.fail(node, f"{node.name} goes outside {self.rule['word']}")
-        if self.moment == 'WakeUp' and node.name in WORDS and WORDS[node.name][0] == 'void' and node.name not in ('Fire', 'Print'):
-            self.fail(node, f'{node.name} cannot be inside At(WakeUp)', 'only Fire: the circuit goes out before the first answer')
+        if self.moment == 'WakeUp' and node.name in WORDS and WORDS[node.name][0] == 'void' and node.name not in (*WAKE_WORDS, 'Print'):
+            self.fail(node, f'{node.name} cannot be inside At(WakeUp)', 'only Fire or Write: the circuit goes out before the first answer')
         if not self.rule and node.name in RULE_WORDS:
             self.fail(node, f'{node.name} only works inside When or At(FirstWord)', f'write At(FirstWord) {{ {node.name}(...); }}')
         values = [self.get(a) for a in node.args]
@@ -1420,7 +1424,17 @@ class Runner:
             self.fail(node, 'Fire only works inside At(WakeUp)', 'write At(WakeUp) { Fire(...); }')
         if self.circuit['memory']:
             self.fail(node, f"this circuit already fires a memory on line {self.circuit['memory'][1].line}")
-        self.circuit['memory'] = memory, node
+        self.circuit['memory'] = memory, node, None
+
+    def do_Write(self, node, memory, bits=16, linear=32):
+        if self.moment != 'WakeUp':
+            self.fail(node, 'Write only works inside At(WakeUp)', 'write At(WakeUp) { Write(...); }')
+        if self.circuit['memory']:
+            self.fail(node, f"this circuit already wakes a memory on line {self.circuit['memory'][1].line}")
+        for name, value in (('the attention', bits), ('the linear memories', linear)):
+            if value not in MEMORY_BITS:
+                self.fail(node, f'Write keeps {name} in 16 or 32 bits, not {value}', 'Write(memory, 16, 32): the attention, then the linear memories')
+        self.circuit['memory'] = memory, node, (bits, linear)
 
     def do_Along(self, node, layer, concept):
         return Line(0.0, 1.0, (layer, self.read_direction(node, layer, concept)))
@@ -1522,7 +1536,7 @@ def compile_program(source, regions=None):
     {'circuits': [{'name', 'line', 'between': (word, other, line) or None, 'keep': [(question, words)],
                    'always': [(Piece, strength)],
                    'distortions': [{'layer', 'concept': ((region, weight), ...), 'strength', 'line', and 'to' in a Route}],
-                   'memory': places or None,
+                   'memory': places or None, 'write': (bits of the attention, bits of the linear memories) or None,
                    'proofs': [{'name', 'draws', 'questions', 'actions': [(Piece, strength)]}],
                    'rules': [{'word', 'line', 'when': (Limit, ...), 'wait', 'last', 'fade', 'once',
                               'scales': {Piece: (Line, node)}, 'pushes': [(layer, concept, Line)], 'skips': [layer], 'stop'}]}],
@@ -1599,14 +1613,14 @@ def write_rules(rules, words, directions):
 def write_circuits(plan, words=None, directions=None):
     """the compiled file that Pulse.h and Signals.h read.
     directions: a directions.Directions, needed only if needs_directions(plan).
-    words: needed only if needs_words(plan). It is the tokenizer of a model, an object with
+    words: needed only if needs_words(plan). words.Words of a model, or any object with
         cut(text) -> list of token numbers
         read(tokens) -> text
         ask(question) -> token numbers of the whole prompt, up to the last one before the answer
         stop -> the token that ends an answer
         thinking -> the two tokens that open and close the thinking, only for EndThinking"""
     if words is None and needs_words(plan):
-        raise ValueError('this program has questions, Between, Keep or a stop: write_circuits needs the tokenizer of the model')
+        raise ValueError('this program has questions, Between, Keep or a stop: write_circuits needs the words of the model')
     if directions is None and needs_directions(plan):
         raise ValueError('this program has a Region: write_circuits needs the directions')
     lines = ['pulse 1']
@@ -1614,6 +1628,8 @@ def write_circuits(plan, words=None, directions=None):
         lines.append(f"circuit {c['name']}")
         if c['memory']:
             lines.append(f"remember {c['memory']}")
+            if c['write']:
+                lines.append('write {} {}'.format(*c['write']))
         if c['between']:
             lines.append(write_between(c['between'], words))
         if c['keep'] or words and (c['always'] or c['distortions'] or c['rules']):

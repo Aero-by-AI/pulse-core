@@ -1,7 +1,7 @@
 """Where the concepts of a program come from: a folder with one direction for each layer of a model, measured before.
     NAME.npy    a table [layers][hidden] of 32 bit numbers
     NAME.npz    the same table in the field `dir`, as live-weights saves a region
-All the files have to be of the same model: the size of the first one read is the one the others must have.
+All the files have to be of the same model: the size of that model, or else of the first one read, is the one the others must have.
 Read here without numpy: the compiler needs nothing installed."""
 import ast
 import io
@@ -29,8 +29,8 @@ def read_array(raw):
 
 
 class Directions:
-    def __init__(self, folder):
-        self.folder, self.shape = Path(folder), None                    # shape: (layers, hidden)
+    def __init__(self, folder, shape=None):
+        self.folder, self.shape = Path(folder), shape                   # shape: (layers, hidden) of the model, None if it is not known
         self.names = sorted({f.stem for f in self.folder.glob('*.np[yz]')})
         self.read = {}
 
@@ -45,7 +45,7 @@ class Directions:
                 shape, body = read_array(z.read('dir.npy'))
         self.shape = self.shape or shape
         if shape != self.shape:
-            raise DirectionError(f'"{name}" is of another model: {shape[0]} layers of {shape[1]}, and the others have {self.shape[0]} of {self.shape[1]}')
+            raise DirectionError(f'"{name}" is of another model: {shape[0]} layers of {shape[1]}, and here there are {self.shape[0]} of {self.shape[1]}')
         return body
 
     def get(self, name, layer):
