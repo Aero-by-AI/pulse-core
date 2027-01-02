@@ -1,8 +1,9 @@
 """Pulse, from the command line.
 
-    pulse.py compile PROGRAM.pulse [--directions FOLDER]                                        program -> .circuit file
+    pulse.py compile PROGRAM.pulse [--model MODEL.gguf] [--directions FOLDER]                   program -> .circuit file
     pulse.py assemble TRACE.jsonl [--rank direct|path] [--take 8] [--strength 0] [--draws 5]    trace of an answer -> program
     pulse.py assemble CASE.json                                                                 case of the Pulse tab of live-weights -> program
+--model: whose words they are, if the program has questions, Between, Keep or a stop. The first file is enough; no weight is read.
 --directions: where the measured directions (.npy, .npz) are, if the program has a Region.
 All of them write to the screen, or to the file of -o."""
 import argparse
@@ -14,17 +15,18 @@ import from_case  # noqa: E402
 import from_trace  # noqa: E402
 import pulse_front  # noqa: E402
 from directions import Directions  # noqa: E402
+from words import Words  # noqa: E402
 
 
-def compile_file(path, folder):
-    directions = Directions(folder) if folder else None
+def compile_file(path, folder, model):
+    words = Words(model) if model else None
+    directions = Directions(folder, words and (words.layers, words.hidden)) if folder else None
     plan = pulse_front.compile_program(path.read_text(encoding='utf-8'), directions.names if directions else None)
-    if pulse_front.needs_words(plan):
-        sys.exit(f'{path.name}: no errors, but it has questions, Between, Keep or a stop. They become numbers with the tokenizer of a model, '
-                 'which is not part of Pulse: see "With the tokenizer" in docs/language.md')
+    if pulse_front.needs_words(plan) and not words:
+        sys.exit(f'{path.name}: no errors, but it has questions, Between, Keep or a stop: say of which model with --model')
     if pulse_front.needs_directions(plan) and not directions:
         sys.exit(f'{path.name}: no errors, but it has a Region: say where the directions are with --directions')
-    return pulse_front.write_circuits(plan, None, directions)
+    return pulse_front.write_circuits(plan, words, directions)
 
 
 def main():
@@ -32,6 +34,7 @@ def main():
     parser.add_argument('what', choices=('compile', 'assemble'))
     parser.add_argument('file')
     parser.add_argument('-o', '--out')
+    parser.add_argument('--model')
     parser.add_argument('--directions')
     parser.add_argument('--rank', choices=from_trace.RANKS, default='direct')
     parser.add_argument('--take', type=int, default=8)
@@ -41,7 +44,7 @@ def main():
     path = Path(a.file)
     try:
         if a.what == 'compile':
-            text = compile_file(path, a.directions)
+            text = compile_file(path, a.directions, a.model)
         elif path.suffix == '.json':
             text = from_case.assemble(path)
         else:

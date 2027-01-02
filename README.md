@@ -2,7 +2,7 @@
 
 <p align="center">
 <img alt="status: experimental" src="https://img.shields.io/badge/status-experimental-ffa64d">
-<img alt="Python and C++, standard library only" src="https://img.shields.io/badge/Python%20and%20C%2B%2B-standard%20library%20only-3a7bd5">
+<img alt="Python and C++, the language needs only the standard library" src="https://img.shields.io/badge/Python%20and%20C%2B%2B-language%3A%20standard%20library%20only-3a7bd5">
 <img alt="circuits go in and come out of a loaded model" src="https://img.shields.io/badge/circuits-go%20in%20and%20come%20out-5fe08a">
 <a href="https://www.paypal.com/donate?hosted_button_id=W2V4UD4SEXW6J"><img alt="donate with PayPal" src="https://img.shields.io/badge/donate-PayPal-0070ba?logo=paypal&logoColor=white"></a>
 <a href="https://discord.gg/Xqzf6Md7jb"><img alt="chat on Discord" src="https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white"></a>
@@ -30,9 +30,9 @@ Circuit Guard
 ```
 
 > [!NOTE]
-> Here you can write, check and compile circuits. To **run** one on a model, [connect an engine](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
+> Here you can write, check and compile circuits. To **run** one on a model, [put it in Demiurge](#run-it-in-demiurge), or [connect another engine](docs/cpp.md#connecting-an-engine) with the C++ library. See [Where it stands](#where-it-stands).
 
-[Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [The memory circuit](#the-memory-circuit) · [Try it](#try-it) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
+[Why](#why) · [What a circuit can hold](#what-a-circuit-can-hold) · [The memory circuit](#the-memory-circuit) · [The recurrent memory](#the-recurrent-memory) · [Try it](#try-it) · [Run it in Demiurge](#run-it-in-demiurge) · [The language in one minute](#the-language-in-one-minute) · [From a measurement to a program](#from-a-measurement-to-a-program) · [The proof](#the-proof) · [Results](#results-on-a-real-model) · [Where it stands](#where-it-stands) · [Documentation](#documentation)
 
 <a id="about-the-method"></a>
 
@@ -49,6 +49,8 @@ So you will find fanciful names and analogies inside scientific parts, sometimes
 - **Say what you did.** An experiment inside a model usually lives in a script full of indices. A circuit is a short text that another person can read, edit and run again.
 - **Let the measurements write the code.** Pulse Core can write the program from the trace of an answer, or from a case of [live-weights](https://github.com/Aero-by-AI/live-weights). You read it and edit it.
 - **Ask for a control.** Turning pieces off nearly always changes something. The language can demand a proof against pieces drawn at random.
+
+A circuit is not a LoRA: nothing is trained, and it goes in and out while the conversation goes on. The README of Demiurge [compares the two](https://github.com/Aero-by-AI/demiurge#how-is-a-circuit-different-from-a-lora).
 
 ## What a circuit can hold
 
@@ -77,7 +79,54 @@ Circuit Talk
 
 When the model wakes, the circuit goes in, fires once and goes out, and the weights are again the ones of the file. What stays is what it left in 32 places of the context, and the conversation is not read again.
 
-Its weights come from a conversation, so the compiler only writes the request (`remember 32`), and Demiurge finishes it. The limits of what we measured are in [Where it stands](#where-it-stands).
+Its weights come from a conversation, so the compiler only writes the request (`remember 32`), and Demiurge finishes it.
+
+What we measured, on Qwen4-35B-A3B, in small trials:
+
+- **Short conversations:** 9 of 9 questions right, with 3 conversations of 117 to 139 tokens, against 0 of 9 without the memory. The questions were close to the ones that the model had asked itself.
+- **How much fits:** with 32 places, 9 of 10 facts came back when there were 10, and 2 of 20 when there were 20.
+- **Two memories in one conversation:** a second one can be added while the conversation goes on. Two memories of 5 facts each answered 9 of 10; four answered 12 and 15 of 20, with facts given to the wrong person. Two can be mixed up as well.
+- **One long conversation,** of 14,418 tokens: names and subjects came back, but not all of who the model was being in it.
+
+### Waking from a file
+
+`Write` in the place of `Fire` wakes the model from a file, with no circuit passing through the layers:
+
+```cpp
+Circuit Talk
+{
+	Memory talk = Remember(128);
+	At(WakeUp) { Write(talk, 16, 32); }
+}
+```
+
+What the fire leaves is kept once in a file: here, the attention in 16 bits and the linear memories in 32. In one memory of 128 places, loading the file took 0.02 to 0.03 s, and firing the circuit 17 to 27 s.
+
+- **All in 32 bits (72 MB):** the same state, bit for bit, as writing it straight from the memory of the engine, and the same 16 answers.
+- **All in 16 bits (36 MB):** the wording changed in 15 of 16 answers. Asked who it was, the model said the name it had been given in 3 of 12 ways of asking, against 4 of 12 in 32 bits and 3 of 12 with the fire.
+- **16 and 32 together,** which is what `Write` does without numbers, did not run on the full model.
+
+The published Demiurge does not take `Write` yet: this ran in a test version of the engine.
+
+## The recurrent memory
+
+A memory circuit fires once and goes out. The recurrent memory is made to stay on and act in each word, and its file has only text: examples of what a meaning is, and of what it is not.
+
+```
+meaning 1
+name     bank-money
+kind     recurrent
+frame    "Sentence: {}"
+is       "She deposited her salary at the bank" at "bank"
+is       "He asked for a loan from the bank"    at "bank"
+not      "They had a picnic on the river bank"  at "bank"
+not      "The boat was tied to the muddy bank"  at "bank"
+trigger  word "bank"
+```
+
+Each model turns the same file into its own circuit. On phi-4, the files of 12 words with two meanings took 28 of 43 sentences to the other meaning, against 1 with the file of another word. With twice the push it was 31 against 2, and the criterion written before that test allowed 1, so **it did not pass**.
+
+The reader and the builder are [here](recurrent). No engine uses them yet, and the correction while the model answers is not built: see [The recurrent memory](docs/meaning.md).
 
 ## Try it
 
@@ -89,9 +138,28 @@ python pulse.py compile examples/guard.pulse --directions examples/directions
 
 It prints the compiled circuit. Change something in the program, such as `Remove(16, wrong)` to `Remove(16, wrong, 9.0f)`, and compile again to see an error. The direction of this example is invented, so that it compiles; for a real one, see [Directions](docs/language.md#directions).
 
-To run a circuit in [Demiurge](https://github.com/Aero-by-AI/demiurge), mark it first with the model it was made for: `/stamp NAME` in the panel. Since 1 January 2027, Demiurge refuses a circuit without [the mark of the model](docs/circuit-file.md#the-mark-of-the-model).
+A program with questions, `Between`, `Keep` or a stop also needs the words of a model. Give the first file of a Qwen4 GGUF; only its header is read:
 
-The tests also need no model: `python tests/test_language.py`.
+```
+python pulse.py compile examples/spelling.pulse --model MODEL.gguf -o spelling.circuit
+```
+
+The tests need no model: `python tests/test_language.py`, and `python tests/test_meaning.py` for the recurrent memory, the only part that needs numpy.
+
+## Run it in Demiurge
+
+[Demiurge](https://github.com/Aero-by-AI/demiurge) is the engine where these circuits run. With [its panel](https://github.com/Aero-by-AI/demiurge#how-to-use) open:
+
+1. **Put the compiled file** in `demiurge_kit/circuits`.
+2. **Mark it** with the model it was made for: `/stamp NAME`. Since 1 January 2027, Demiurge refuses a circuit without [the mark of the model](docs/circuit-file.md#the-mark-of-the-model).
+3. **Put it in and take it out**, between two answers: `/inject NAME` and `/remove NAME`. The conversation goes on, and several circuits can be in at the same time.
+
+| To | In Demiurge |
+| --- | --- |
+| Keep the conversation as a memory | The Sleep button. The panel makes memories of 32 places |
+| Start with a memory, or add a second one | `/remember NAME`, `/add NAME` |
+| Use the request of a compiled memory circuit, with its name and its places | The order `kindle FILE recipe=TALK.circuit` of the [engine](https://github.com/Aero-by-AI/demiurge#the-chat-commands) |
+| Run `Prove` and `Keep` | [`pulse_run`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/tools/pulse_run.cpp), a program apart. `/inject` does not run them |
 
 ## The language in one minute
 
@@ -116,6 +184,7 @@ The tests also need no model: `python tests/test_language.py`.
 | `EndThinking()`, `EndAnswer()` | In a rule: closes the thinking, or the answer |
 | `Memory m = Remember(32)` | The memory of a conversation, in 32 places |
 | `At(WakeUp) { Fire(m); }` | When: once, as the model wakes. Then the circuit goes out |
+| `At(WakeUp) { Write(m, 16, 32); }` | Wakes from a file, with no fire: the attention in 16 bits and the linear memories in 32 |
 | `Prove(group, Random(n))` | Demands the proof, against `n` drawn groups |
 | `Prove(group, Random(n), questions)` | The same proof on each of 4 or more questions |
 | `Between("Camb", "Can")` | Measures the distance between these two words |
@@ -244,23 +313,25 @@ The rules (`When`, `At(FirstWord)`) have not run on a full model yet, only on ti
 
 | Part | State |
 | --- | --- |
-| The language and its compiler | Works, and is [here](compiler). 1,682 checks in [`tests`](tests) |
+| The language and its compiler | Works, and is [here](compiler). 1,704 checks in [`tests`](tests) |
 | The C++ libraries ([`Pulse.h`](src/Pulse.h) and [`Signals.h`](src/Signals.h)) | Work, and are here. Tested without a model ([`tests`](tests)) and, with Demiurge, on tiny models |
 | `At(LastWord)`, `Prove`, `Between` and `Keep` | Ran on the full model: the results above |
 | `Remove`, `Reinforce` | Ran on the full model: went in, changed the answer and came out clean. A correction was not shown yet |
 | `Route` | Tested only on tiny models. What it does to the answers of a full model was not measured |
-| The memory circuit | On the full model, with 3 short conversations of 117 to 139 tokens and 9 questions: 9 of 9 right, against 0 of 9 without it. The questions were close to the ones that the model had asked itself. Long conversations were not measured |
+| The memory circuit: `Fire` | On the full model, in small trials: [what was measured](#the-memory-circuit). Of long conversations, only one |
+| The memory circuit: `Write` | The compiler is here. It ran on the full model in a test version of the engine, and the published Demiurge does not take it yet |
 | `At(Always)` | Tested only on tiny models |
 | Rules: `When`, `At(FirstWord)`, `Push`, `Skip` and the stops | Tested only on tiny models |
-| Engine | Demiurge, on the CPU |
-| Tokenizer | Not included. Programs with questions, `Between`, `Keep` or a stop are checked, but to compile them you [connect the tokenizer of the model](docs/language.md#with-the-tokenizer) |
+| The recurrent memory | The [reader and the builder](recurrent) work, and need numpy. Tested in the sense of 12 words, with a fixed push and in a test program. No engine uses it yet |
+| Engine | Demiurge, on the CPU and, since 1 January 2027, also with a graphics card. The results above are all from the CPU; with the card, one circuit went in and came out |
+| Tokenizer | Included, for the GGUF files of Qwen 3.5 and Qwen4. For another model, [connect its own](docs/language.md#with-the-tokenizer) |
 
 **What does not exist yet:**
 
 - **A proof for the weights:** draws of random directions of the same size, like the ones of the pieces.
 - **A proof for the rules:** the draws only see the last word of the question, and the rules act in the answer.
 - **Proof of a whole answer:** the proof looks at the first word of the answer. `Keep` is what looks furthest.
-- **GPU.**
+- **The strength of a circuit with the graphics card** was not compared with the one on the CPU.
 
 Pulse Core is young: words and file format may still change.
 
@@ -271,6 +342,7 @@ Pulse Core is young: words and file format may still change.
 | [The language](docs/language.md) | Every word, type and rule, and the error messages |
 | [The proof](docs/proof.md) | How it is measured, when it passes, what luck can still do |
 | [The compiled file](docs/circuit-file.md) | The `.circuit` format, line by line |
+| [The recurrent memory](docs/meaning.md) | The `.meaning` file, the circuit it becomes, what was measured and what is missing |
 | [Pulse Core in C++](docs/cpp.md) | The libraries, and how to connect another engine |
 | [Examples](examples) | Programs that compile, one idea in each |
 
@@ -298,6 +370,9 @@ These are libraries for Python. Pulse Core is a language of its own, compiled to
 - [partial-load](https://github.com/Aero-by-AI/partial-load): decide how much of a model is really loaded, while it runs.
 - [eval-mutation](https://github.com/Aero-by-AI/eval-mutation): test your tests by damaging the model on purpose.
 - [gguf-diff](https://github.com/Aero-by-AI/gguf-diff): what changed between two GGUF files, tensor by tensor.
+- [finetune-diff](https://github.com/Aero-by-AI/finetune-diff): what a fine-tune changed, tensor by tensor, without downloading either model.
+- [qwen4-reversed](https://github.com/Aero-by-AI/qwen4-reversed): Qwen4-35B-A3B reverse engineered, and how each claim was checked.
+- [road-to-rsi](https://github.com/Aero-by-AI/road-to-rsi): my search for recursive self-improvement in language models.
 - [Learn AI](https://github.com/Aero-by-AI/Didactic-AI-Tools-Learn-AI): learn how a model works inside, with interactive 3D pages.
 - [layer-twins](https://github.com/Aero-by-AI/layer-twins): which experts of one layer match the experts of another, from the model file alone.
 - [trail-map](https://github.com/Aero-by-AI/trail-map): how long each SSM head of a model tends to remember, from the model file alone.
