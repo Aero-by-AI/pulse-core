@@ -21,11 +21,16 @@ namespace Pulse
 		std::string model; // The name of its file, which may have spaces.
 	};
 
-	// FNV-1a over the lines of the circuit, as this library writes them: spaces and comments do not count.
-	inline uint64_t SumCircuit(const RuledCircuit& ruled)
+	// FNV-1a over the lines of the circuit, as this library writes them: spaces and comments do not count. A proof that runs more draws
+	// than the circuit asks counts them too: a verdict from when it ran fewer is not the one of now. `asWritten` leaves them out.
+	inline uint64_t SumCircuit(const RuledCircuit& ruled, bool asWritten = false)
 	{
+		std::string text = WriteCircuit(ruled.circuit) + WriteRules(ruled.rules);
+		for (const Proof& proof : ruled.circuit.proofs)
+			if (!asWritten && DrawCount(proof) != proof.draws)
+				text += "draws " + std::to_string(DrawCount(proof)) + "\n";
 		uint64_t sum = 14695981039346656037ull;
-		for (char letter : WriteCircuit(ruled.circuit) + WriteRules(ruled.rules))
+		for (char letter : text)
 			sum = (sum ^ (uint8_t)letter) * 1099511628211ull;
 		return sum;
 	}
@@ -114,7 +119,7 @@ namespace Pulse
 	// Why this circuit, in this model, does not count as proven. Empty: it was proved here, just as it is.
 	inline std::string FindDoubt(const std::vector<Judged>& all, const RuledCircuit& ruled, const std::string& model)
 	{
-		uint64_t sum = SumCircuit(ruled);
+		uint64_t sum = SumCircuit(ruled), written = SumCircuit(ruled, true);
 		std::string doubt = "never proved";
 		bool here = false; // What was said in this model counts more than in the others.
 		for (const Judged& judged : all)
@@ -123,6 +128,8 @@ namespace Pulse
 				continue;
 			if (judged.model == model && judged.sum == sum)
 				return judged.proven ? "" : "refused by its proof";
+			if (judged.model == model && judged.sum == written)
+				return judged.proven ? "proved with fewer draws than now needed" : "refused by its proof";
 			if (judged.model == model)
 				doubt = "changed after its proof";
 			else if (!here)

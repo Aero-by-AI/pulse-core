@@ -59,6 +59,7 @@ namespace Pulse
 		uint32_t draws = 0;
 		std::vector<Action> actions;
 		std::vector<Tokens> questions; // None: the proof is of the one text given when it runs.
+		int32_t target = -1; // Optional first token the change must produce.
 	};
 
 	// A question whose answer has to stay the same.
@@ -185,9 +186,9 @@ namespace Pulse
 		Distort(circuit, { layer, matrix, strength, rank, up, read });
 	}
 
-	inline void Prove(Circuit& circuit, const Group& group, Control control, const std::string& name = "key", const std::vector<Tokens>& questions = {})
+	inline void Prove(Circuit& circuit, const Group& group, Control control, const std::string& name = "key", const std::vector<Tokens>& questions = {}, int32_t target = -1)
 	{
-		Proof proof = { name, control.draws, {}, questions };
+		Proof proof = { name, control.draws, {}, questions, target };
 		for (const Piece& piece : group)
 			for (size_t i = 0; i < circuit.loose.size(); i++)
 				if (circuit.loose[i].piece == piece)
@@ -265,6 +266,8 @@ namespace Pulse
 				error = "layer " + std::to_string(distortion.layer) + ": " + wrong;
 		for (const Proof& proof : circuit.proofs)
 		{
+			if (proof.target < -1 || proof.draws > 1000)
+				error = "invalid target or more than 1000 draws";
 			if (proof.draws < MIN_DRAWS)
 				error = "a proof needs at least " + std::to_string(MIN_DRAWS) + " draws";
 			if (proof.actions.empty())
@@ -366,6 +369,8 @@ namespace Pulse
 		for (const Proof& proof : circuit.proofs)
 		{
 			out += "prove " + proof.name + " " + std::to_string(proof.draws) + "\n";
+			if (proof.target >= 0)
+				out += "target " + std::to_string(proof.target) + "\n";
 			for (const Action& action : proof.actions)
 			{
 				out += "last_word " + WritePiece(action.piece) + " " + WriteShort(action.strength) + "\n";
@@ -454,6 +459,11 @@ namespace Pulse
 				good = (bool)(words >> proof.name >> proof.draws);
 				read.back().proofs.push_back(proof);
 			}
+			else if (what == "target" && open && !read.back().proofs.empty())
+			{
+				int32_t& target = read.back().proofs.back().target;
+				good = target < 0 && words >> target && target >= 0;
+			}
 			else if (what == "last_word" && open && !read.back().proofs.empty())
 			{
 				Action action;
@@ -511,6 +521,13 @@ namespace Pulse
 	}
 
 	// ---- the proof
+
+	// Legacy files keep their requested count. Even one attempt needs 19 controls.
+	// Only the tests on tiny models, which seldom have 19 different groups, build with less.
+#ifndef PULSE_LEAST_DRAWS
+#define PULSE_LEAST_DRAWS 19
+#endif
+	inline uint32_t DrawCount(const Proof& proof) { return std::max<uint32_t>(PULSE_LEAST_DRAWS, proof.draws); }
 
 	enum Outcome
 	{
@@ -639,6 +656,18 @@ namespace Pulse
 		verdict.base = base;
 		verdict.first = GetFirstWord(text);
 		verdict.together = margin - base;
+		if (proof.target >= 0)
+		{
+			Tokens answer;
+			if (!ReadAnswer(text, withRest(proof.actions), 1, circuit.stop, answer, error))
+				return false;
+			if (verdict.first == proof.target || answer != Tokens{ proof.target })
+			{
+				verdict.outcome = OUTCOME_FAILS;
+				verdict.why = verdict.first == proof.target ? "already correct before" : "wrong first token after";
+				return true;
+			}
+		}
 		for (int i = 0; i < 2; i++)
 		{
 			if (!ReadMargin(text, withRest(ChangeDose(proof.actions, DOSES[i])), margin, error))
@@ -687,7 +716,7 @@ namespace Pulse
 		}
 
 		std::vector<Group> seen;
-		for (uint32_t i = 0; i < proof.draws; i++)
+		for (uint32_t i = 0; i < DrawCount(proof); i++)
 		{
 			double moved = 0;
 			if (!RunDraw(text, acting, rest, random, seen, base, moved, verdict.why, error))
@@ -741,9 +770,9 @@ namespace Pulse
 			down += verdict.outcome == OUTCOME_HOLDS && verdict.together < 0;
 		}
 		report.held = std::max(up, down);
-		report.needed = (uint32_t)std::ceil(MIN_SHARE * count);
+		report.needed = proof.target >= 0 ? count : (uint32_t)std::ceil(MIN_SHARE * count);
 		report.outcome = report.held >= report.needed ? OUTCOME_HOLDS : report.held + untested >= report.needed ? OUTCOME_UNTESTED : OUTCOME_FAILS;
-		report.chance = std::min(1.0, (double)count / report.needed / (proof.draws + 1)); // Markov: holds in 1 of draws + 1 questions on average.
+		report.chance = std::min(1.0, (double)count / report.needed / (DrawCount(proof) + 1)); // Markov: holds in 1 of draws + 1 questions on average.
 	}
 
 	template <class Engine>
