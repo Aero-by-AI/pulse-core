@@ -1,0 +1,7 @@
+// The memory of a conversation. The compiler writes only the request: Demiurge works out the weights from what the model holds.
+// Fire: as the model wakes, the circuit goes in, fires once and goes out. Write(talk, 16, 32) in its place wakes it from a file.
+Circuit Talk
+{
+	Memory talk = Remember(32);
+	At(WakeUp) { Fire(talk); }
+}

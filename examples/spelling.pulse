@@ -1,5 +1,5 @@
 // The spelling of Canberra in Portuguese, "Camberra" or "Canberra", over several questions.
-// Compiling it takes the tokenizer of the model, because the questions become its word numbers: see "With questions" in docs/language.md.
+// The questions become the word numbers of one model, so compiling it takes the file of that model: --model MODEL.gguf.
 Samples spelling =
 {
 	"Qual cidade é a capital da Austrália?",
