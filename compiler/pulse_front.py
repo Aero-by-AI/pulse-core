@@ -521,8 +521,8 @@ WORDS = {
     'Expert': ('Piece', [('Layer', 'layer'), ('int', 'index')], 2),
     'Shared': ('Piece', [('Layer', 'layer')], 1),
     'Scale': ('void', [('Group', 'pieces'), ('float', 'strength')], 2),
-    'Random': ('Control', [('int', 'draws')], 1),
-    'Prove': ('void', [('Group', 'pieces'), ('Control', 'against'), ('Samples', 'questions')], 2),
+    'Random': ('Control', [('int', 'draws'), ('int', 'attempts')], 1),
+    'Prove': ('void', [('Group', 'pieces'), ('Control', 'against'), ('Samples', 'questions'), ('Text', 'target')], 2),
     'Between': ('void', [('Text', 'word'), ('Text', 'other')], 2),
     'Keep': ('void', [('Samples', 'questions'), ('int', 'words')], 1),
     'Region': ('Concept', [('Text', 'name')], 1),
@@ -799,6 +799,8 @@ class Checker:
             self.check_braces(node, wanted)
             return
         t = self.get_type(node)
+        if where == "'questions' of Prove" and t == 'Text':
+            return
         if t is None or t == wanted or {t, wanted} == {'int', 'Layer'} or follows and t == 'Signal':
             return
         if (t, wanted) == ('int', 'float'):
@@ -919,7 +921,7 @@ class Checker:
                     self.get_type(a)
             return None
         if not needed <= len(node.args) <= len(params):
-            count = f'{needed}' if needed == len(params) else f'{needed} or {len(params)}'
+            count = f'{needed}' if needed == len(params) else '2, 3 or 4' if node.name == 'Prove' else f'{needed} or {len(params)}'
             self.note(node, f"'{node.name}' takes {count} value{'' if count == '1' else 's'} but got {len(node.args)}",
                       f'{node.name}({", ".join(f"{t} {n}" for t, n in params)})')
         for a, (t, n) in zip(node.args, params):
@@ -984,6 +986,10 @@ COMPARE = {'==': lambda a, b: a == b, '!=': lambda a, b: a != b, '<': lambda a, 
 
 # ---------------------------------------------------------------- running
 
+class Memory(int):
+    """Equal slot counts can belong to different Remember calls."""
+
+
 class Runner:
     """Runs a checked program and puts the plan together. A statement gives None, or (value,) when it passed by a return.
     Values: Samples, Row, Table and Group are tuples, Control is the number of draws, Concept is {region: weight}, Signal is a Line
@@ -993,6 +999,7 @@ class Runner:
         self.program, self.regions = program, regions
         self.functions = {f.name: f for f in program['functions']}
         self.globals = {}
+        self.memories = []
         self.scopes = [self.globals]
         self.steps = self.depth = 0
         self.circuit, self.moment, self.rule = None, None, None         # moment: LastWord, Always or WakeUp
@@ -1010,6 +1017,9 @@ class Runner:
         for c in self.plan['circuits']:
             if c['memory'] and len(self.plan['circuits']) > 1:
                 raise SourceError(c['line'], 1, f"'{c['name']}' is a memory and has to be the only circuit of its program", 'the others go in and out by themselves, from another file')
+        for memory, where in self.memories:
+            if not any(c.get('memory') is memory for c in self.plan['circuits']):
+                self.warn(where, f'Remember({memory}) is never used by Fire or Write')
         return self.plan
 
     def run_circuit(self, node):
@@ -1054,7 +1064,7 @@ class Runner:
         self.plan['circuits'].append({
             'name': node.name, 'line': node.line, 'between': self.circuit['between'], 'keep': [k[:2] for k in self.circuit['keep']],
             'always': [(p, strength) for p, (strength, _) in always.items()], 'distortions': self.circuit['distortions'], 'rules': rules, 'memory': memory and memory[0], 'write': memory and memory[2],
-            'proofs': [{'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], 'actions': [(p, changes[p][0]) for p in f['pieces']]}
+            'proofs': [{'name': f['name'], 'draws': f['draws'], 'questions': f['questions'], **({'target': f['target'], 'line': f['node'].line} if f['target'] is not None else {}), 'actions': [(p, changes[p][0]) for p in f['pieces']]}
                        for f in self.circuit['proofs']]})
         self.circuit = None
 
@@ -1360,10 +1370,14 @@ class Runner:
 
     do_Head = do_Expert = do_Shared = make_piece
 
-    def do_Random(self, node, draws):
+    def do_Random(self, node, draws, attempts=None):
         if not MIN_DRAWS <= draws <= MAX_DRAWS:
             self.fail(node, f'Random takes from {MIN_DRAWS} to {MAX_DRAWS} draws, not {draws}', 'more draws, less room for luck: 1 in draws + 1')
-        return draws
+        if attempts is None:
+            return draws  # preserve old circuit files, including Random(5)
+        if not 1 <= attempts <= (MAX_DRAWS + 1) // 20:
+            self.fail(node.args[1], f'Random takes from 1 to {(MAX_DRAWS + 1) // 20} attempts, not {attempts}')
+        return max(draws, 20 * attempts - 1)
 
     def do_Scale(self, node, pieces, strength):
         if not self.moment and not self.rule:
@@ -1446,7 +1460,9 @@ class Runner:
     def do_Remember(self, node, places=32):
         if not MIN_PLACES <= places <= MAX_PLACES:
             self.fail(node, f'Remember takes from {MIN_PLACES} to {MAX_PLACES} places, not {places}', 'they are what is left in the context after it fires')
-        return places
+        memory = Memory(places)
+        self.memories.append((memory, node))
+        return memory
 
     def do_Fire(self, node, memory):
         if self.moment != 'WakeUp':
@@ -1497,17 +1513,21 @@ class Runner:
         self.stop_writing(node, 'answer')
 
     # ---- proofs
-    def do_Prove(self, node, pieces, draws, questions=()):
+    def do_Prove(self, node, pieces, draws, questions=(), target=None):
         if self.moment:
             self.fail(node, 'Prove goes outside At')
         if not pieces:
             self.fail(node.args[0], 'this Group is empty')
-        if len(node.args) > 2:
+        if isinstance(questions, str):
+            if target is not None:
+                self.fail(node.args[2], 'give the questions as Samples before the target')
+            target, questions = questions, ()
+        elif len(node.args) > 2:
             self.refuse_same(node.args[2], questions)
             if len(questions) < MIN_QUESTIONS:
                 self.fail(node.args[2], f'a proof over questions needs at least {MIN_QUESTIONS}, not {len(questions)}', 'with one text only, leave them out')
         name = node.args[0].name if node.args[0].kind == 'name' else 'group'
-        self.circuit['proofs'].append({'name': name, 'draws': draws, 'pieces': pieces, 'questions': questions, 'node': node})
+        self.circuit['proofs'].append({'name': name, 'draws': draws, 'pieces': pieces, 'questions': questions, 'target': target, 'node': node})
 
     def do_Between(self, node, word, other):
         if self.moment:
@@ -1568,7 +1588,7 @@ def compile_program(source, regions=None):
                    'always': [(Piece, strength)],
                    'distortions': [{'layer', 'concept': ((region, weight), ...), 'strength', 'line', and 'to' in a Route}],
                    'memory': places or None, 'write': (bits of the attention, bits of the linear memories) or None,
-                   'proofs': [{'name', 'draws', 'questions', 'actions': [(Piece, strength)]}],
+                   'proofs': [{'name', 'draws', 'questions', optional 'target' and 'line', 'actions': [(Piece, strength)]}],
                    'rules': [{'word', 'line', 'when': (Limit, ...), 'wait', 'last', 'fade', 'once',
                               'scales': {Piece: (Line, node)}, 'pushes': [(layer, concept, Line)], 'skips': [layer], 'stop'}]}],
      'prints': [(line, text)], optional 'warnings': [(line, text)]}"""
@@ -1584,7 +1604,7 @@ def list_strengths(rule):
 
 def needs_words(plan):
     """does the compiled file depend on the vocabulary of a model?"""
-    return any(c['between'] or c['keep'] or any(p['questions'] for p in c['proofs']) or any(r['stop'] for r in c['rules']) for c in plan['circuits'])
+    return any(c['between'] or c['keep'] or any(p['questions'] or 'target' in p for p in c['proofs']) or any(r['stop'] for r in c['rules']) for c in plan['circuits'])
 
 
 def needs_directions(plan):
@@ -1716,6 +1736,11 @@ def write_circuits(plan, words=None, directions=None):
         lines += _write_layers(c['distortions'], directions)
         for proof in c['proofs']:
             lines.append(f"prove {proof['name']} {proof['draws']}")
+            if 'target' in proof:
+                cut = words.cut(proof['target'])
+                if len(cut) != 1:
+                    raise SourceError(proof['line'], 1, f'Prove needs one target token, got {len(cut)}')
+                lines.append(f'target {cut[0]}')
             lines += [f'last_word {write_target(p)} {strength:.9g}' for p, strength in proof['actions']]
             lines += [' '.join(map(str, ['question', *words.ask(q)])) for q in proof['questions']]
         lines += [' '.join(map(str, ['keep', count, *words.ask(q)])) for q, count in c['keep']]
