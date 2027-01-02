@@ -12,4 +12,5 @@ Circuit WhileItAnswers
 	}
 	At(FirstWord) { Scale(Head(24, 2), 1.0f - 2.0f * seen); }  // a route: layer 16 is read and layer 24 obeys
 	At(FirstWord, Last(20)) { Skip(31); }                      // the experts of layer 31 rest for 20 words
+	Keep({ "2+2?" });
 }

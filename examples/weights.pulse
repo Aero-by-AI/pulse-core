@@ -7,4 +7,5 @@ Circuit Ablation
 	{
 		Remove(layer, wrong);
 	}
+	Keep({ "2+2?" });
 }

@@ -9,4 +9,5 @@ Circuit Guard
 
 	Signal seen = Along(18, wrong);
 	When(seen > 0.35f, Last(8), Fade(4)) { Scale(Expert(24, 3), 0.0f); }
+	Keep({ "2+2?" });
 }
