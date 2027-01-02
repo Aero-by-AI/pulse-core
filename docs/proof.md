@@ -19,7 +19,7 @@ The proof reads the margin with nothing changed, then with the circuit on. The d
 
 ## The draws
 
-`Random(n, attempts)` requests at least `max(n, 20 × attempts − 1)` different control groups. Count every candidate tried for the claim, even in earlier runs. Attempts are declared by the author, from 1 to 50. Old files keep their original count and run with a minimum of 19. The `pulse_run` published in Demiurge is from before this: it runs only the draws that the file asks for, and refuses a file with a target. In each one, every piece of the proved group is replaced by another:
+`Random(n, attempts)` requests at least `max(n, 20 × attempts − 1)` different control groups. Count every candidate tried for the claim, even in earlier runs. Attempts are declared by the author, from 1 to 50. Old files keep their original count and run with a minimum of 19. In each one, every piece of the proved group is replaced by another:
 
 - **alike:** of the same kind, from the same quarter of the layers and of about the same size, where size is how much the piece wrote on this word;
 - **free:** in no use by the rest of the circuit;

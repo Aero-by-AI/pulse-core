@@ -163,7 +163,7 @@ The tests need no model: `python tests/test_language.py`, and `python tests/test
 | Keep the conversation as a memory | The Sleep button. The panel makes memories of 32 places |
 | Start with a memory, or add a second one | `/remember NAME`, `/add NAME` |
 | Use the request of a compiled memory circuit, with its name and its places | The order `kindle FILE recipe=TALK.circuit` of the [engine](https://github.com/Aero-by-AI/demiurge#the-chat-commands) |
-| Run `Prove` and `Keep` | [`pulse_run`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/tools/pulse_run.cpp), a program apart. `/inject` does not run them. The published one is from before the minimum of 19 draws and the target: it runs the draws that the file asks for, and refuses a file with a target |
+| Run `Prove` and `Keep` | [`pulse_run`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/tools/pulse_run.cpp), a program apart. It writes the verdict in the file ([how to prove one](https://github.com/Aero-by-AI/demiurge#proving-a-circuit)). `/inject` does not run them: it reads the verdict, and says when there is none that counts in this model |
 
 ## The language in one minute
 
