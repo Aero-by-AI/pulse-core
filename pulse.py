@@ -22,6 +22,8 @@ def compile_file(path, folder, model):
     words = Words(model) if model else None
     directions = Directions(folder, words and (words.layers, words.hidden)) if folder else None
     plan = pulse_front.compile_program(path.read_text(encoding='utf-8'), directions.names if directions else None)
+    for line, message in plan.get('warnings', ()):
+        print(f'{path.name}: warning, line {line}: {message}', file=sys.stderr)
     if pulse_front.needs_words(plan) and not words:
         sys.exit(f'{path.name}: no errors, but it has questions, Between, Keep or a stop: say of which model with --model')
     if pulse_front.needs_directions(plan) and not directions:

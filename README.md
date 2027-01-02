@@ -26,6 +26,8 @@ Circuit Guard
 	{
 		Scale(Expert(24, 3), 0.0f);                 // this other expert is off
 	}
+
+	Keep({ "2+2?" });                               // and this answer has to stay the same
 }
 ```
 
@@ -63,7 +65,7 @@ A circuit can mix these four, in any order:
 | **The pieces, on the last word** | `At(LastWord)` | The same, only on the word that decides the answer | `Prove`, which is mandatory here, and `Keep` |
 | **Rules** | `When`, `At(FirstWord)` | What the model does in each word of the answer: pieces, pushes, layers left out, the end of the thinking or of the answer | `Keep` |
 
-`Keep` demands that the answers to other questions stay the same. Only `At(LastWord)` has a proof against random pieces: for the weights and for the rules there is none yet.
+`Keep` demands that the answers to other questions stay the same. It is mandatory for the weights, for `At(Always)` and for the rules. Only `At(LastWord)` has a proof against random pieces: for the weights and for the rules there is none yet.
 
 ## The memory circuit
 
@@ -133,16 +135,18 @@ The reader and the builder are [here](recurrent). No engine uses them yet, and t
 Clone the repository and run, with Python 3 (tested on 3.14). There is nothing to install and no model to download:
 
 ```
-python pulse.py compile examples/guard.pulse --directions examples/directions
+python pulse.py compile examples/fact.pulse
 ```
 
-It prints the compiled circuit. Change something in the program, such as `Remove(16, wrong)` to `Remove(16, wrong, 9.0f)`, and compile again to see an error. The direction of this example is invented, so that it compiles; for a real one, see [Directions](docs/language.md#directions).
+It prints the compiled circuit. Change something in the program, such as `Random(5)` to `Random(3)`, and compile again to see an error.
 
 A program with questions, `Between`, `Keep` or a stop also needs the words of a model. Give the first file of a Qwen4 GGUF; only its header is read:
 
 ```
 python pulse.py compile examples/spelling.pulse --model MODEL.gguf -o spelling.circuit
 ```
+
+`guard.pulse`, `rules.pulse` and `weights.pulse` also need `--directions examples/directions`. Those directions are invented, so that they compile; for real ones, see [Directions](docs/language.md#directions).
 
 The tests need no model: `python tests/test_language.py`, and `python tests/test_meaning.py` for the recurrent memory, the only part that needs numpy.
 
@@ -208,14 +212,16 @@ Circuit Layer3
 }
 ```
 
-What comes out of the compiler is a short text file, with nothing left to calculate. That is [`guard.pulse`](examples/guard.pulse), the first program of this page:
+What comes out of the compiler is a short text file, with nothing left to calculate. That is [`guard.pulse`](examples/guard.pulse), the first program of this page, with the small vocabulary of the tests:
 
 ```
 pulse 1
 circuit Guard
+stop 5
 always expert 20 7 0.5
 remove 16 all 1 1 bf0009e2bea3706ebf469890be5bf3a8
 remove 15 all -0.5 1 be43e0873f1ac318bf211d75bee6081b
+keep 24 1 10 7
 signal 18 3e805ddbbf538a773eea14b0be59ef95
 rule 0 8 4 again
 when 0 above 0.349999994
@@ -255,7 +261,7 @@ Circuit DFact1
 		Expert(37, 188), // pushes +0.98, size 0.30
 ```
 
-A case of the Pulse tab of live-weights, where a few layers were loosened or tightened to correct an answer, becomes a program that distorts the weights in the same way: `python pulse.py assemble case.json`.
+A case of the Pulse tab of live-weights, where a few layers were loosened or tightened to correct an answer, becomes a program that distorts the weights in the same way: `python pulse.py assemble case.json`. You only have to write the questions of its `Keep`.
 
 ## The proof
 
