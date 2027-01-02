@@ -43,6 +43,7 @@ end
 | `between A B` | The two words of `Between`, as token numbers |
 | `stop N` | The token that ends an answer. Written when the program was compiled with `--model` and something may change an answer |
 | `prove NAME DRAWS` | Opens a proof. The next `last_word` and `question` lines belong to it |
+| `target N` | Optional correct first token for the current proof. Older readers reject this line, and so does the published Demiurge |
 | `last_word KIND LAYER INDEX STRENGTH` | One piece, changed on the last word. `KIND` is `head`, `expert` or `shared`; `shared` has no `INDEX` |
 | `question N N N ...` | One question of the proof, as token numbers |
 | `keep WORDS N N N ...` | One question whose answer must not change in the first `WORDS` words |
@@ -134,7 +135,7 @@ Whoever runs the proof can write its result at the end of the file, one line for
 # judged NAME SUM proven MODEL.gguf
 ```
 
-The verdict is `proven` or `refused`. `SUM` is calculated from the lines of the circuit when it was proved, so a line changed after the proof makes the verdict worth nothing. With [`Judged.h`](../src/Judged.h), an engine can tell, when a circuit goes in, that it was never proved, was refused, was changed after its proof or was proved only in another model.
+The verdict is `proven` or `refused`. `SUM` is calculated from the lines of the circuit when it was proved, and from the draws that the proof runs when they are more than the circuit asks, so a line changed after the proof makes the verdict worth nothing. With [`Judged.h`](../src/Judged.h), an engine can tell, when a circuit goes in, that it was never proved, was refused, was changed after its proof, was proved with fewer draws than now needed or was proved only in another model.
 
 It is a note and not a lock: whoever edits the file can write it by hand. The published Demiurge does not write or read it yet.
 

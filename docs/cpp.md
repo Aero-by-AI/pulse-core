@@ -58,7 +58,7 @@ Three differences from the language:
 | `Remove(circuit, layer, direction, strength)`, `Reinforce` | Distort the weights of a layer. The direction may have any size |
 | `Route(circuit, layer, from, to, strength)` | What the layer writes along `from` also goes out along `to` |
 | `Add(circuit, layer, matrix, rank, up, read, strength)` | Adds something new to one matrix, for changes calculated somewhere else: `W = W + strength × upᵀ read`. `up` is `[rank][hidden]` and `read` is `[rank][columns of the matrix]` |
-| `Prove(circuit, group, Random(n), name, questions)` | Asks for the proof. The name (`"key"`) and the questions are optional |
+| `Prove(circuit, group, Random(n), name, questions, target)` | Asks for the proof. The optional target is one token ID (default −1). Request at least `20 × attempts − 1` draws. The runner enforces a minimum of 19. The name (`"key"`) and the questions are optional |
 | `Between(circuit, a, b)` | The two words whose distance is measured |
 | `Keep(circuit, question, words)` | An answer that must not change. Without `words`, 24. Set `circuit.stop` to the token that ends an answer |
 | `CheckCircuit(circuit, error)` | The rules of the compiler, except the mandatory `Keep` and the conflicts between lines, so that a file made before them still goes in |

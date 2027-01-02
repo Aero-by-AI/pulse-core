@@ -177,7 +177,7 @@ Circuit Talk
 }
 ```
 
-- **`Remember(places)`:** how many places of the context the memory takes after it fires, from 4 to 256. Without the number, 32.
+- **`Remember(places)`:** how many places of the context the memory takes after it fires, from 4 to 256. Without the number, 32. An unused `Remember` produces a warning, even if a different memory with the same size fires.
 - **Alone:** the circuit has nothing else, and it is the only one of its program.
 - **Two steps:** the compiler writes the request, and the engine makes the weights from the conversation.
 
@@ -213,11 +213,13 @@ Strength 1 is an error, because it changes nothing. So is changing the same piec
 
 ### `Prove(group, Random(n))`
 
-Demands a proof of these pieces against `n` drawn groups, from 5 to 1000. It goes outside `At`, before or after it. [The proof](proof.md) explains what is measured.
+Requests 5 to 1000 draws. The proof runs at least 19. Use `Random(n, attempts)` for 1 to 50 trials of the same idea, including discarded circuits. The compiler requests at least `20 × attempts − 1` draws. It goes outside `At`, before or after it. [The proof](proof.md) explains what is measured.
 
 - Every piece changed `At(LastWord)` needs a proof, and only one.
 - With more than one `Prove`, each group is proved with the rest of the circuit on, and all of them have to pass.
 - The proof takes the name of the variable (`key`). A group written in place is called `group`.
+
+For the text supplied at run time, `Prove(key, Random(19), "yes")` requires a wrong first choice before the action and the single token `yes` afterwards. The target needs a vocabulary at compile time.
 
 ## Rules
 
@@ -316,6 +318,7 @@ Circuit Spelling
 
 | Word | Rules |
 | --- | --- |
+| `Prove(group, Random(n), questions, "yes")` | The target must be one token. Every question must change from a wrong first choice to that token and pass the proof. |
 | `Prove(group, Random(n), questions)` | At least 4 different questions. Either all the proofs of a circuit have questions or none has |
 | `Between("a", "b")` | The two words whose distance is measured, instead of the first two choices of each text. One per circuit. Each has to be a single token of the model |
 | `Keep(questions, words)` | The answers have to come out the same in the first `words` words, from 1 to 200. Without the number, 24. A question cannot be both proved and kept |
@@ -506,7 +509,7 @@ python pulse.py assemble CASE.json [-o OUT.pulse]
 
 Without `-o`, the result goes to the screen.
 
-**`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with a `Region` needs `--directions`, the folder with the [measured directions](#directions). A program with questions, `Between`, `Keep`, `EndThinking` or `EndAnswer` needs `--model`, the file of the model whose words they are: see [With the tokenizer](#with-the-tokenizer).
+**`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with a `Region` needs `--directions`, the folder with the [measured directions](#directions). A program with questions, a target, `Between`, `Keep`, `EndThinking` or `EndAnswer` needs `--model`, the file of the model whose words they are: see [With the tokenizer](#with-the-tokenizer).
 
 **`assemble CASE.json`** writes a program from a case of the Pulse tab of [live-weights](https://github.com/Aero-by-AI/live-weights): the layers that it loosened become `Remove`, and the ones that it tightened, `Reinforce`. The directions of the case are the `.npy` beside it, so the program compiles with `--directions` and the folder of the case, and with `--model`. It comes with a line asking for the questions of `Keep`, which you have to write.
 

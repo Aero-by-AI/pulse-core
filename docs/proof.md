@@ -19,7 +19,7 @@ The proof reads the margin with nothing changed, then with the circuit on. The d
 
 ## The draws
 
-`Random(n)` asks for `n` control groups. In each one, every piece of the proved group is replaced by another:
+`Random(n, attempts)` requests at least `max(n, 20 × attempts − 1)` different control groups. Count every candidate tried for the claim, even in earlier runs. Attempts are declared by the author, from 1 to 50. Old files keep their original count and run with a minimum of 19. The `pulse_run` published in Demiurge is from before this: it runs only the draws that the file asks for, and refuses a file with a target. In each one, every piece of the proved group is replaced by another:
 
 - **alike:** of the same kind, from the same quarter of the layers and of about the same size, where size is how much the piece wrote on this word;
 - **free:** in no use by the rest of the circuit;
@@ -42,12 +42,14 @@ A circuit `holds` on a text if:
 | Result | Means |
 | --- | --- |
 | `holds` | It passed, and the circuit can be connected |
-| `fails` | A drawn group moved the answer as much, the strength is fragile, or, over questions, no piece acted |
+| `fails` | A draw matched the movement, the strength was fragile, no piece acted over questions, or the first token failed the declared correction |
 | `untested` | No fair comparison was possible: too few pieces alike, a piece that did not act on this word, or a first choice that is neither word of `Between` |
 
 With more than one `Prove`, each group is proved with the rest of the circuit on, in the circuit and in the draws alike. All of them have to pass.
 
 ## Over several questions
+
+With `Prove(group, Random(5, 2), questions, "yes")`, each question must start with a different first choice and switch to the single token `yes`. All must pass against 39 draws with the same direction of movement. The comparison uses the existing proof context, including any steady changes. Without the target, the test still measures movement.
 
 With `Prove(group, Random(n), questions)`, the proof is made on each question and then judged as a whole:
 
@@ -65,13 +67,11 @@ Take a group with nothing special, no different from the ones drawn. The chance 
 
 | Draws | One text | 4 or 8 questions |
 | --- | --- | --- |
-| 5 | 16.7% | 22.2% |
 | 19 | 5% | 6.7% |
 | 99 | 1% | 1.3% |
 
 The last column is `(questions / needed) / (n + 1)`, a ceiling that holds even if the questions are nearly the same. It comes from Markov's inequality, and the real chance may be much lower.
 
-- **To look around,** 5 draws are enough. **To claim something,** use 19 or more.
 - **The ceiling is for one proof.** Try 20 circuits and keep the one that passed, and luck has had 20 chances.
 - **It assumes that the group is no different from the ones drawn.** Where a piece has few substitutes, the control is weaker than the number suggests.
 

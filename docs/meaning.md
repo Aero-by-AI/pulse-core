@@ -38,7 +38,7 @@ keep     "The bird sang in the morning"
 | `meaning 1` | The version of the format. It has to be the first line |
 | `name` | Letters, digits, `-` and `_` |
 | `frame "...{}..."` | The text around each example. What comes before a word changes its state |
-| `is "..." at "word"` | An example of the meaning. The state is taken where the last `at` ends |
+| `is "..." at "word"` | An example of the meaning. The state is taken at the last whole match inside the example, excluding the frame |
 | `not "..." at "word"` | An example of what it is not. At least one of each is needed |
 | `trigger` | `always`, or `word "..."`. It is never left out |
 | `target` | Where to take the state, on a ruler where 0 is as in `not` and 1 is as in `is`. Without it, 1 |
@@ -46,7 +46,7 @@ keep     "The bird sang in the morning"
 | `fade` | How many words it takes to go out. Without it, 8 |
 | `keep "..."` | A text that must not change |
 
-A `#` outside the quotes starts a comment. The reader keeps `trigger`, `fade` and `keep` in the circuit or in what it read, but **obeying them is the work of the engine**.
+Spaces and tabs separate fields. If a later substring would hide the selected occurrence, `states(text, at)` receives the prefix through the selected match. A `#` outside the quotes starts a comment. The reader keeps `trigger`, `fade` and `keep` in the circuit or in what it read, but **obeying them is the work of the engine**.
 
 Check the files, with no model. This part of the repository needs [numpy](https://numpy.org):
 
@@ -75,7 +75,7 @@ meaning.save_circuit(circuit, 'bank.npz')
 
 - **The direction** is the mean state of the `is` examples minus the one of the `not` examples.
 - **It reads in three values,** −1, 0 and +1, with one strength for each 128 numbers, and **writes in whole numbers**. If the three values keep less than 80% of the direction, it reads in whole numbers too.
-- **The signature** is checked: a circuit made for another model or layer is refused. Make it again from the `.meaning`.
+- **The signature** is checked: new files (version 4) bind the model, layer, number of streams, width and active streams. Old versions 1 and 3 lack the stream layout and can only be checked against their stored fields. Use the same path to save and load, with or without `.npz`. Invalid shapes, non-finite values and invalid limits are refused. Make it again from the `.meaning`.
 - **The layer** is yours to choose. Choose it by pushing, with words that you will not use to judge the result: reading well in a layer does not say that pushing there works.
 
 ## The sum of one word
