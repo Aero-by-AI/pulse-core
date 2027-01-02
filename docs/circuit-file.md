@@ -1,6 +1,6 @@
 # The compiled file
 
-[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · **The compiled file** · [Pulse Core in C++](cpp.md)
+[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · **The compiled file** · [Pulse Core in C++](cpp.md) · [The recurrent memory](meaning.md)
 
 `pulse.py compile` writes a `.circuit` file: plain text, one instruction per line, nothing left to calculate. An engine needs only this file. This program:
 
@@ -39,8 +39,9 @@ end
 | `remove LAYER all STRENGTH 1 DIRECTION` | `Remove`, or `Reinforce` with the strength below 0. The direction has size 1 |
 | `route LAYER all STRENGTH 1 TO FROM` | `Route`: the direction it writes, then the one it reads. Both have size 1 |
 | `remember PLACES` | A memory circuit, alone in its file. It is a request to the engine: `ReadCircuits` does not take it |
+| `write ATTENTION LINEAR` | After `remember`: wake by a file, with this many bits, 16 or 32, for the attention and for the linear memories |
 | `between A B` | The two words of `Between`, as token numbers |
-| `stop N` | The token that ends an answer. Written when the program was compiled with a tokenizer and something may change an answer |
+| `stop N` | The token that ends an answer. Written when the program was compiled with `--model` and something may change an answer |
 | `prove NAME DRAWS` | Opens a proof. The next `last_word` and `question` lines belong to it |
 | `last_word KIND LAYER INDEX STRENGTH` | One piece, changed on the last word. `KIND` is `head`, `expert` or `shared`; `shared` has no `INDEX` |
 | `question N N N ...` | One question of the proof, as token numbers |

@@ -1,6 +1,6 @@
 # The language
 
-[Back to the README](../README.md) · **The language** · [The proof](proof.md) · [The compiled file](circuit-file.md) · [Pulse Core in C++](cpp.md)
+[Back to the README](../README.md) · **The language** · [The proof](proof.md) · [The compiled file](circuit-file.md) · [Pulse Core in C++](cpp.md) · [The recurrent memory](meaning.md)
 
 A program is a text file ending in `.pulse`. The compiler runs the whole program and writes down what is left: the directions to take out of the weights, the pieces with their strength and their proof, and the rules. Loops, functions and arithmetic are finished by then; the engine that runs the model only sees the list.
 
@@ -176,6 +176,23 @@ Circuit Talk
 - **Alone:** the circuit has nothing else, and it is the only one of its program.
 - **Two steps:** the compiler writes the request, and the engine makes the weights from the conversation.
 
+#### `Write(memory, bits, linear)`
+
+In the place of `Fire`, it wakes the model from a file:
+
+```cpp
+Circuit Talk
+{
+	Memory talk = Remember(128);
+	At(WakeUp) { Write(talk, 16, 32); }
+}
+```
+
+What the fire leaves in the model is kept once in a file. On waking it is written back as it is, and no circuit passes through the layers. The first number is the bits of the attention, and the second the bits of the linear memories (SSM and convolution), each one 16 or 32. Without them, 16 and 32.
+
+> [!IMPORTANT]
+> The published Demiurge does not take `Write` yet: it refuses the compiled file. It ran only in a test version of the engine ([what was measured](../README.md#the-memory-circuit)).
+
 ### `Scale(group, strength)`
 
 Changes what each piece of the group writes. It only works inside `At` or `When`.
@@ -291,7 +308,7 @@ Circuit Spelling
 | `Between("a", "b")` | The two words whose distance is measured, instead of the first two choices of each text. One per circuit. Each has to be a single token of the model |
 | `Keep(questions, words)` | The answers have to come out the same in the first `words` words, from 1 to 200. Without the number, 24. A question cannot be both proved and kept |
 
-These three depend on the vocabulary of a model, so compiling them takes its tokenizer: see [With the tokenizer](#with-the-tokenizer).
+These three depend on the vocabulary of a model, so compiling them takes `--model`: see [With the tokenizer](#with-the-tokenizer).
 
 If a word of `Between` is more than one token, the error shows the first part:
 
@@ -470,14 +487,14 @@ Circuit Typo
 ## Command line
 
 ```
-python pulse.py compile PROGRAM.pulse [--directions FOLDER] [-o OUT.circuit]
+python pulse.py compile PROGRAM.pulse [--model MODEL.gguf] [--directions FOLDER] [-o OUT.circuit]
 python pulse.py assemble TRACE.jsonl [options] [-o OUT.pulse]
 python pulse.py assemble CASE.json [-o OUT.pulse]
 ```
 
 Without `-o`, the result goes to the screen.
 
-**`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with a `Region` needs `--directions`, the folder with the [measured directions](#directions). A program with questions, `Between`, `Keep`, `EndThinking` or `EndAnswer` is checked, but the file is not written: see [With the tokenizer](#with-the-tokenizer).
+**`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with a `Region` needs `--directions`, the folder with the [measured directions](#directions). A program with questions, `Between`, `Keep`, `EndThinking` or `EndAnswer` needs `--model`, the file of the model whose words they are: see [With the tokenizer](#with-the-tokenizer).
 
 **`assemble CASE.json`** writes a program from a case of the Pulse tab of [live-weights](https://github.com/Aero-by-AI/live-weights): the layers that it loosened become `Remove`, and the ones that it tightened, `Reinforce`. The directions of the case are the `.npy` beside it, so the program compiles with `--directions` and the folder of the case.
 
@@ -494,14 +511,26 @@ The program comes with the push and the size of each piece in comments, ready to
 
 ### With the tokenizer
 
-Questions, `Between`, `Keep` and the two stops become token numbers, and those belong to one model. Pulse Core has no tokenizer, so you give it the one of your model, from Python. Run this in the folder of the repository:
+Questions, `Between`, `Keep` and the two stops become token numbers, and those belong to one model. Say which one with `--model`:
+
+```
+python pulse.py compile examples/spelling.pulse --model MODEL.gguf -o spelling.circuit
+```
+
+- **Only the header is read.** No weight is read, and when a model comes in several files, the first one is enough.
+- **Which models:** the GGUF files whose text is cut as in Qwen 3.5 or Qwen4, with the chat marks `<|im_start|>`, `<|im_end|>`, `<think>` and `</think>`. Another file is refused with the reason, because the model would read other words.
+- **How a question is asked:** one turn of a chat, with the thinking off, ending right where the answer starts.
+- **With a `Region`,** the directions also have to have the layers and the size of that model.
+
+For a model that is cut or asked in another way, give the compiler your own object, from Python. Run this in the folder of the repository:
 
 ```python
 import sys
 sys.path.insert(0, 'compiler')
 import pulse_front
 
-class Words:
+
+class MyWords:
     stop = 0                      # the token that ends an answer
     thinking = (0, 0)             # the tokens that open and close the thinking, only for EndThinking
 
@@ -514,14 +543,13 @@ class Words:
     def ask(self, question):      # the whole prompt with this question, as token numbers
         ...
 
+
 source = open('examples/spelling.pulse', encoding='utf-8').read()
 plan = pulse_front.compile_program(source)
-print(pulse_front.write_circuits(plan, Words()))
+print(pulse_front.write_circuits(plan, MyWords()))
 ```
 
 If the program also has a `Region`, add `from directions import Directions` and pass `Directions('FOLDER')` as the third value.
-
-`ask` decides how the question is asked. In our runs it is one turn of a chat, with the thinking off, ending right where the answer starts.
 
 ### The trace
 

@@ -1,6 +1,6 @@
 # Pulse Core in C++
 
-[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · [The compiled file](circuit-file.md) · **Pulse Core in C++**
+[Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · [The compiled file](circuit-file.md) · **Pulse Core in C++** · [The recurrent memory](meaning.md)
 
 Two headers, with the same words as the language:
 
@@ -90,6 +90,8 @@ In each verdict:
 | `acting` | How many of the pieces acted on this word |
 
 ## Connecting an engine
+
+[Demiurge](https://github.com/Aero-by-AI/demiurge) already has these functions, for the circuits ([`PulseDemiurge.h`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/src/PulseDemiurge.h)) and for the rules ([`SignalsDemiurge.h`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/src/SignalsDemiurge.h)). This section is for connecting another one, and those two files are a whole example.
 
 The engine is a type with another one inside, `Text`: one text, already read and stopped before its last word. Then come eight functions, in the same namespace as those types:
 

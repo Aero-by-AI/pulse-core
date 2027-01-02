@@ -2,7 +2,7 @@
 
 *Made by exploratory experimentation: expect analogies and invented names next to the technical terms. [About the method](../README.md#about-the-method)*
 
-[Back to the README](../README.md) · [The language](language.md) · **The proof** · [The compiled file](circuit-file.md) · [Pulse Core in C++](cpp.md)
+[Back to the README](../README.md) · [The language](language.md) · **The proof** · [The compiled file](circuit-file.md) · [Pulse Core in C++](cpp.md) · [The recurrent memory](meaning.md)
 
 Turning a piece of a model off nearly always changes something, and that alone does not show that the piece matters. The proof asks a harder question: does this group move the answer more than other groups like it, pushed just as hard?
 
