@@ -140,7 +140,7 @@ python pulse.py compile examples/fact.pulse
 
 It prints the compiled circuit. Change something in the program, such as `Random(5)` to `Random(3)`, and compile again to see an error.
 
-A program with questions, `Between`, `Keep` or a stop also needs the words of a model. Give the first file of a Qwen4 GGUF; only its header is read:
+A program with questions, a target, `Between`, `Keep` or a stop also needs the words of a model. Give the first file of a Qwen4 GGUF; only its header is read:
 
 ```
 python pulse.py compile examples/spelling.pulse --model MODEL.gguf -o spelling.circuit
@@ -163,7 +163,7 @@ The tests need no model: `python tests/test_language.py`, and `python tests/test
 | Keep the conversation as a memory | The Sleep button. The panel makes memories of 32 places |
 | Start with a memory, or add a second one | `/remember NAME`, `/add NAME` |
 | Use the request of a compiled memory circuit, with its name and its places | The order `kindle FILE recipe=TALK.circuit` of the [engine](https://github.com/Aero-by-AI/demiurge#the-chat-commands) |
-| Run `Prove` and `Keep` | [`pulse_run`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/tools/pulse_run.cpp), a program apart. `/inject` does not run them |
+| Run `Prove` and `Keep` | [`pulse_run`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/tools/pulse_run.cpp), a program apart. `/inject` does not run them. The published one is from before the minimum of 19 draws and the target: it runs the draws that the file asks for, and refuses a file with a target |
 
 ## The language in one minute
 
@@ -183,14 +183,15 @@ The tests need no model: `python tests/test_language.py`, and `python tests/test
 | `Signal s = Along(layer, x)` | How much a layer points along the direction in this word, from -1 to 1 |
 | `When(s > 0.3f, Last(8)) { }` | When: while the signal passes the limit, and for 8 words |
 | `At(FirstWord) { }` | When: from the first word of the answer to the end |
-| `Push(layer, x, strength)` | In a rule: pushes the layer along the direction |
+| `Push(layer, x, strength)` | In a rule, pushes the layer along the direction with absolute strength at most 3 |
 | `Skip(layer)` | In a rule: the experts of the layer are not calculated |
 | `EndThinking()`, `EndAnswer()` | In a rule: closes the thinking, or the answer |
 | `Memory m = Remember(32)` | The memory of a conversation, in 32 places |
 | `At(WakeUp) { Fire(m); }` | When: once, as the model wakes. Then the circuit goes out |
 | `At(WakeUp) { Write(m, 16, 32); }` | Wakes from a file, with no fire: the attention in 16 bits and the linear memories in 32 |
-| `Prove(group, Random(n))` | Demands the proof, against `n` drawn groups |
+| `Prove(group, Random(n))` | Requests `n` groups. The proof runs at least 19 |
 | `Prove(group, Random(n), questions)` | The same proof on each of 4 or more questions |
+| `Prove(group, Random(5, 2), "yes")` | On the supplied text, require a wrong first choice to change to `yes` and beat 39 draws for two attempts |
 | `Between("Camb", "Can")` | Measures the distance between these two words |
 | `Keep(questions, 24)` | The answers to these questions must not change in their first 24 words |
 
@@ -272,7 +273,7 @@ A change made `At(LastWord)` has to be proved, or the circuit does not compile. 
 
 Each drawn piece is of the same kind and about the same size as the one it replaces, comes from the same quarter of the layers, and gets the same push. No group is drawn twice. The three possible results are `holds`, `fails` and `untested`; the last one means that no fair comparison was possible, and it never counts in favour.
 
-With `n` draws, a group that has nothing special passes by luck at most 1 time in `n + 1`: 1 in 6 with 5 draws, 1 in 20 with 19. Details and limits in [The proof](docs/proof.md).
+For one text and one attempt, 19 draws give a ceiling of 1 in 20 under the control assumption. Declare the total number of attempts with `Random(n, attempts)`. An optional text at the end of `Prove` requires the first choice to change from a wrong token to that token. Details and limits in [The proof](docs/proof.md).
 
 ## Results on a real model
 
