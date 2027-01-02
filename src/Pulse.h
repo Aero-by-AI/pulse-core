@@ -613,6 +613,7 @@ namespace Pulse
 	//	     one for each, like it and in no use here
 	//	bool ReadAnswer(Text&, const std::vector<Action>&, uint32_t words, int32_t stop, Tokens& answer, std::string& error)
 	//	bool TurnOn(Engine&, const Circuit&, std::string& error)  the distortions and the `always` pieces, for the texts opened next
+	//	bool TurnOnStill(Engine&, const Circuit&, std::string& error)  the same matrices as TurnOn, kept in the same way, with nothing changed in them
 	//	void TurnOff(Engine&)                                     the model as it was
 	//
 	// One proof on one text. The rest of the circuit stays on. False: the engine failed; the verdict is not one.
@@ -783,6 +784,8 @@ namespace Pulse
 
 	// The proofs, with what the circuit leaves in the weights already there, and the answers to keep, without and with all of it.
 	// At the end the model is as it was, also after an error.
+	// A matrix that a circuit changes leaves its 8 bits for 32, and that alone may change a word. So the answers without the circuit are
+	// read with the same matrices in 32 bits: what is other after it is of the circuit.
 	template <class Engine>
 	bool ProveCircuit(Engine& engine, Circuit& circuit, const Tokens& text, uint32_t seed, Report& report, std::string& error)
 	{
@@ -795,7 +798,13 @@ namespace Pulse
 			error = circuit.name + " has nothing to prove: no Prove and no Keep";
 			return false;
 		}
-		if (!ReadKept(engine, circuit, {}, &AnswerReport::before, report, error))
+		bool still = !circuit.distortions.empty() && !circuit.kept.empty();
+		if (still && !TurnOnStill(engine, circuit, error))
+			return false;
+		bool read = ReadKept(engine, circuit, {}, &AnswerReport::before, report, error);
+		if (still)
+			TurnOff(engine);
+		if (!read)
 			return false;
 		if (IsSteady(circuit) && !TurnOn(engine, circuit, error))
 			return false;
