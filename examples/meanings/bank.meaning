@@ -1,0 +1,14 @@
+meaning 1
+# the word "bank", towards the place where money is kept
+name     bank-money
+kind     recurrent
+frame    "Sentence: {}"
+is       "She deposited her salary at the bank" at "bank"
+is       "He asked for a loan from the bank"    at "bank"
+not      "They had a picnic on the river bank"  at "bank"
+not      "The boat was tied to the muddy bank"  at "bank"
+trigger  word "bank"
+target   1.0
+limit    2.0
+fade     8
+keep     "The bird sang in the morning"
