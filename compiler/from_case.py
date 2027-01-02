@@ -21,4 +21,5 @@ def assemble(path):
     question, right = (' '.join(str(case[k]).split()) for k in ('pergunta', 'certa'))
     return '\n'.join([f'// Assembled from the case {path.stem} of the Pulse tab.', f'// Question: {question}', f'// Right answer: {right}',
                       f'Circuit {make_name("Case-" + path.stem)}', '{', f'\tConcept wrong = Region("{path.stem}");', '',
-                      *(f"\t{'Remove' if a['modo'] == 'afrouxar' else 'Reinforce'}({a['camada']}, wrong, {strength});" for a in chosen), '}', ''])
+                      *(f"\t{'Remove' if a['modo'] == 'afrouxar' else 'Reinforce'}({a['camada']}, wrong, {strength});" for a in chosen), '',
+                      '\t// Add unrelated questions before compiling.', '\t// Keep({ "...", "..." }, 24);', '}', ''])

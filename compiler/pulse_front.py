@@ -37,6 +37,7 @@ MAX_ERRORS = 20
 MAX_TEXT = 20_000          # letters in a text put together
 MIN_DRAWS, MAX_DRAWS = 5, 1000
 MIN_QUESTIONS, MAX_KEPT_WORDS = 4, 200
+MAX_DUAL = 10              # refuse near-parallel directions
 MAX_DISTORTION = 3         # strength of Remove, Reinforce and Route
 MAX_RULE_WORDS = 100_000   # in Wait, Last and Fade
 MIN_PLACES, MAX_PLACES = 4, 256
@@ -1037,6 +1038,8 @@ class Runner:
                 self.fail(where, f'{write_piece(p)} is changed but never proved', 'add Prove(..., Random(5))')
         for rule in rules:
             for p, (_, where) in rule['scales'].items():
+                if p in always:
+                    self.fail(where, f'{write_piece(p)} is also changed At(Always), and the two strengths would multiply')
                 if p in changes:
                     self.fail(where, f'{write_piece(p)} is also changed At(LastWord), and its proof would not count this rule', 'use one of the two')
         for proof in self.circuit['proofs'][1:]:
@@ -1046,6 +1049,8 @@ class Runner:
             for q, _, where in self.circuit['keep']:
                 if q in proof['questions']:
                     self.fail(where, f"'{q}' is also a question of the proof on line {proof['node'].line}", 'keep the answers of other questions')
+        if (always or rules or self.circuit['distortions']) and not self.circuit['keep']:
+            self.fail(node, f"the circuit '{node.name}' acts beyond the last word and has no Keep", 'add Keep with an unrelated question')
         self.plan['circuits'].append({
             'name': node.name, 'line': node.line, 'between': self.circuit['between'], 'keep': [k[:2] for k in self.circuit['keep']],
             'always': [(p, strength) for p, (strength, _) in always.items()], 'distortions': self.circuit['distortions'], 'rules': rules, 'memory': memory and memory[0], 'write': memory and memory[2],
@@ -1110,8 +1115,19 @@ class Runner:
         self.rule = None
         if not (rule['scales'] or rule['pushes'] or rule['skips'] or rule['stop']):
             self.fail(node, f'this {word} changes nothing', 'write Scale, Push, Skip, EndThinking or EndAnswer inside it')
+        self.warn_late(node, rule)
         self.circuit['rules'].append(rule)
         return r
+
+    def warn(self, node, text):
+        self.plan.setdefault('warnings', []).append((node.line, text))
+
+    def warn_late(self, node, rule):
+        """a rule is decided after the last layer it reads; that one and the ones before it are already done in this word"""
+        read = max([x.signal[0] for x in rule['when']] + [x.signal[0] for x in list_strengths(rule) if x.signal], default=-1)
+        late = sorted({layer for layer in [p.layer for p in rule['scales']] + [p[0] for p in rule['pushes']] + rule['skips'] if layer <= read})
+        if rule['once'] and late:
+            self.warn(node, f"this rule is decided after layer {read}, so {'layer' if len(late) == 1 else 'layers'} {', '.join(map(str, late))} only {'changes' if len(late) == 1 else 'change'} in the next word")
 
     def read_times(self, node):
         times, got = node.times, {}
@@ -1395,6 +1411,10 @@ class Runner:
         strength = self.keep_single(node, strength, 'strength')
         if not 0 < strength <= MAX_DISTORTION:
             self.fail(node.args[2], f'strength {strength:g} is out of range', f'it goes from above 0 to {MAX_DISTORTION}; {node.name} already sets the side')
+        if node.name != 'Route':
+            for other in self.circuit['distortions']:
+                if other['layer'] == layer and 'to' not in other and same_line(dict(other['concept']), concept):
+                    self.fail(node, f"layer {layer} already changes this concept on line {other['line']}")
         self.circuit['distortions'].append({'layer': layer, 'concept': direction, 'strength': side * strength, 'line': node.line})
 
     def do_Remove(self, node, layer, concept, strength=1.0):
@@ -1411,6 +1431,15 @@ class Runner:
             self.fail(node.args[2], 'a route needs two different concepts', 'to make one stronger, write Reinforce')
         if not 0 < strength <= MAX_DISTORTION:
             self.fail(node.args[3], f'strength {strength:g} is out of range', f'it goes from above 0 to {MAX_DISTORTION}; for the opposite side, route to -1.0f * the concept')
+        for other in reversed(self.circuit['distortions']):
+            if other['layer'] != layer:
+                continue
+            if 'to' in other:
+                if dict(other['to']).keys() & start.keys():  # this Route may have put something there again
+                    break
+                continue
+            if other['strength'] == 1 and same_line(dict(other['concept']), start):
+                self.fail(node, f"line {other['line']} already took this concept out of layer {layer}: nothing is left to carry")
         self.distort(node, layer, start, strength, 1)
         self.circuit['distortions'][-1]['to'] = tuple(to.items())
 
@@ -1445,6 +1474,8 @@ class Runner:
         line = self.read_strength(node.args[2], strength)
         if not line.base and not line.gain:
             self.fail(node.args[2], 'strength 0 pushes nothing')
+        if abs(line.base) + abs(line.gain) > MAX_DISTORTION:
+            self.fail(node.args[2], f'this push reaches strength {abs(line.base) + abs(line.gain):g}, out of range', f'it goes up to {MAX_DISTORTION}')
         self.rule['pushes'].append((layer, direction, line))
 
     def do_Skip(self, node, layer):
@@ -1540,7 +1571,7 @@ def compile_program(source, regions=None):
                    'proofs': [{'name', 'draws', 'questions', 'actions': [(Piece, strength)]}],
                    'rules': [{'word', 'line', 'when': (Limit, ...), 'wait', 'last', 'fade', 'once',
                               'scales': {Piece: (Line, node)}, 'pushes': [(layer, concept, Line)], 'skips': [layer], 'stop'}]}],
-     'prints': [(line, text)]}"""
+     'prints': [(line, text)], optional 'warnings': [(line, text)]}"""
     plan, errors = check_program(source, regions)
     if errors:
         raise errors[0]
@@ -1572,10 +1603,57 @@ def write_direction(directions, layer, concept, line):
         raise SourceError(line, 1, str(e))
 
 
-def write_distortion(directions, d):
-    start = write_direction(directions, d['layer'], d['concept'], d['line'])
-    place = f"{d['layer']} all {d['strength']:.9g} 1"
-    return f"route {place} {write_direction(directions, d['layer'], d['to'], d['line'])} {start}" if 'to' in d else f'remove {place} {start}'
+def same_line(a, b):
+    """do two concepts, {name: weight}, always give the same direction, or one and its opposite?"""
+    if a.keys() != b.keys() or not a:
+        return False
+    name = max(a, key=lambda n: abs(a[n]))
+    return all(math.isclose(a[n] * b[name], b[n] * a[name], rel_tol=1e-9, abs_tol=1e-12) for n in a)
+
+
+def _dot(a, b):
+    return math.fsum(x * y for x, y in zip(a, b))
+
+
+def _find_duals(sides):
+    """for unit directions, the vectors that give 1 along their own and 0 along each of the others; None if they are almost made of each other"""
+    n = len(sides)
+    rows = [[_dot(a, b) for b in sides] + [float(i == j) for j in range(n)] for i, a in enumerate(sides)]
+    for i in range(n):
+        best = max(range(i, n), key=lambda r: abs(rows[r][i]))
+        rows[i], rows[best] = rows[best], rows[i]
+        if abs(rows[i][i]) < 1e-9:
+            return None
+        rows[i] = [v / rows[i][i] for v in rows[i]]
+        rows = [r if k == i else [v - r[i] * p for v, p in zip(r, rows[i])] for k, r in enumerate(rows)]
+    duals = [[_dot(r[n:], column) for column in zip(*sides)] for r in rows]
+    return duals if all(math.hypot(*d) <= MAX_DUAL for d in duals) else None
+
+
+def _write_layers(layers, directions):
+    """the lines of Remove, Reinforce and Route. One after the other, two removals of a layer would spoil each other: the second gives back part
+    of what the first took. So, when there are several, each one reads its direction and writes along its dual, which the others do not see:
+    W = W - strength * dual (direction^T W). It is a `route` of the file, and any order gives the same."""
+    made = []
+    for o in layers:
+        try:
+            made.append([directions.mix(dict(x), o['layer']) for x in (o.get('to'), o['concept']) if x])
+        except ValueError as e:
+            raise SourceError(o['line'], 1, str(e))
+    strengths = [o['strength'] for o in layers]
+    for layer in dict.fromkeys(o['layer'] for o in layers):
+        at = [i for i, o in enumerate(layers) if o['layer'] == layer and not o.get('to')]
+        if len(at) < 2:
+            continue
+        duals = _find_duals([made[i][0] for i in at])
+        if not duals:
+            raise SourceError(layers[at[-1]]['line'], 1, f'the directions that change in layer {layer} are almost the same one', f"leave out one of the lines {', '.join(str(layers[i]['line']) for i in at)}")
+        for i, dual in zip(at, duals):
+            size = math.hypot(*dual)
+            made[i] = [[-math.copysign(1, strengths[i]) * v / size for v in dual], made[i][0]]
+            strengths[i] = abs(strengths[i]) * size
+    return [f"{'route' if len(sides) > 1 else 'remove'} {o['layer']} all {struct.unpack('<f', struct.pack('<f', strength))[0]:.9g} 1 {' '.join(map(write_bits, sides))}"
+            for o, sides, strength in zip(layers, made, strengths)]
 
 
 def write_between(between, words):
@@ -1635,7 +1713,7 @@ def write_circuits(plan, words=None, directions=None):
         if c['keep'] or words and (c['always'] or c['distortions'] or c['rules']):
             lines.append(f'stop {words.stop}')
         lines += [f'always {write_target(p)} {strength:.9g}' for p, strength in c['always']]
-        lines += [write_distortion(directions, d) for d in c['distortions']]
+        lines += _write_layers(c['distortions'], directions)
         for proof in c['proofs']:
             lines.append(f"prove {proof['name']} {proof['draws']}")
             lines += [f'last_word {write_target(p)} {strength:.9g}' for p, strength in proof['actions']]
