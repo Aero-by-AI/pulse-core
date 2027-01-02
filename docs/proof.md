@@ -57,6 +57,8 @@ With `Prove(group, Random(n), questions)`, the proof is made on each question an
 
 `Keep(questions, words)` is the other half, and works for any circuit: with the circuit on, the answers to these questions have to come out the same, word by word. One different word is enough to refuse the circuit.
 
+It is mandatory when the circuit changes weights, uses `At(Always)` or has rules, because no draw checks those. The answers without the circuit are read with the same matrices in the same precision, so that the rounding of going from 8 to 32 bits does not count against the circuit.
+
 ## How much luck is left
 
 Take a group with nothing special, no different from the ones drawn. The chance that it moves the answer more than all `n` of them is at most 1 in `n + 1`.

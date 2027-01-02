@@ -63,6 +63,7 @@ end
 - The strength has up to 9 significant digits, enough to give back the same 32-bit number.
 - `#` starts a comment, and empty lines are skipped.
 - `# model ...` is a comment that [Demiurge](https://github.com/Aero-by-AI/demiurge) writes and reads: [the mark of the model](#the-mark-of-the-model).
+- `# judged ...` is a comment too: [what the proof said](#what-the-proof-said).
 
 ## With rules
 
@@ -71,6 +72,8 @@ end
 ```
 pulse 1
 circuit WhileItAnswers
+stop 5
+keep 24 1 10 7
 signal 16 bf0009e2bea3706ebf469890be5bf3a8
 rule 0 8 4 again
 when 0 above 0.349999994
@@ -123,9 +126,21 @@ A circuit made for one model fits another of the same size with no error, and do
 - The request of a memory circuit (`remember`) has no weights and needs no mark. The memory made from it already comes out marked.
 - `Pulse.h` and `Signals.h` skip the line, as any comment. Another engine does not need it.
 
+## What the proof said
+
+Whoever runs the proof can write its result at the end of the file, one line for each circuit and model:
+
+```
+# judged NAME SUM proven MODEL.gguf
+```
+
+The verdict is `proven` or `refused`. `SUM` is calculated from the lines of the circuit when it was proved, so a line changed after the proof makes the verdict worth nothing. With [`Judged.h`](../src/Judged.h), an engine can tell, when a circuit goes in, that it was never proved, was refused, was changed after its proof or was proved only in another model.
+
+It is a note and not a lock: whoever edits the file can write it by hand. The published Demiurge does not write or read it yet.
+
 ## Reading it
 
-The reader accepts the whole file or nothing. It refuses, with the number of the line, whatever it does not know, and it checks each circuit with the same rules as the compiler: no piece on the last word without a proof, no piece changed twice, no strength of 1, at least 5 draws, every direction with size 1.
+The reader accepts the whole file or nothing. It refuses, with the number of the line, whatever it does not know, and it checks each circuit: no piece on the last word without a proof, no piece changed twice, no strength of 1, at least 5 draws, every direction with size 1. The mandatory `Keep` and the conflicts between lines are only seen by the compiler, so files made before them still go in.
 
 [`Pulse.h`](../src/Pulse.h) reads files without rules, with `ReadCircuits`. [`Signals.h`](../src/Signals.h) reads all of them, with `ReadRuledCircuits`.
 

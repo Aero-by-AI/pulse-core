@@ -76,6 +76,7 @@ Concept clean = wrong - 0.5f * other;
 Circuit TakeOut
 {
 	Remove(16, clean);
+	Keep({ "2+2?" });
 }
 ```
 
@@ -108,6 +109,7 @@ Circuit Bend
 	Remove(16, wrong);
 	Remove(17, wrong, 2.0f);
 	Reinforce(15, wrong, 0.5f);
+	Keep({ "2+2?" });
 }
 ```
 
@@ -122,7 +124,8 @@ Circuit Bend
 - **Strength** goes from above 0 to 3. Without it, 1.
 - **Where it acts:** in the matrices of the layer that write into the stream of the model, which are the output of the attention, the output of the memory (SSM) and the output of the shared expert. The other experts are not touched.
 - **The arithmetic:** `W = W - strength × d (dᵀ W)`, where `d` is the direction with size 1. `Reinforce` is the same with the sign changed.
-- **The proof:** there is no `Prove` for the weights yet. Use `Keep` to see whether other answers changed.
+- **More than one in the same layer:** each direction gets the strength you asked, in any order, even if they are alike. The same concept goes only once in each layer, and two directions that are almost the same are an error.
+- **The proof:** there is no `Prove` for the weights yet. So `Keep` is mandatory: it shows whether other answers changed. The same goes for `At(Always)` and for the rules.
 
 ### A route in the weights
 
@@ -134,10 +137,11 @@ Circuit Divert
 {
 	Route(21, from, to, 1.0f);
 	Remove(21, from);
+	Keep({ "2+2?" });
 }
 ```
 
-The old way stays open after a `Route`. With the `Remove` after it, it closes, and all of it changes sides. The order matters: with the `Remove` first, there is nothing left to carry.
+The old way stays open after a `Route`. With the `Remove` after it, it closes, and all of it changes sides. The order matters: with the `Remove` first, there is nothing left to carry, and the program does not compile.
 
 - **The arithmetic:** `W = W + strength × b (aᵀ W)`, with both directions of size 1.
 - **The same layer:** it reads and writes in the same matrices as `Remove`. To read one layer and act on another, use a [rule](#rules).
@@ -147,12 +151,13 @@ The old way stays open after a `Route`. With the `Remove` after it, it closes, a
 
 ### `At(Always) { ... }`
 
-Changes the pieces in every word, while the circuit is in. Like the weights, it has no `Prove`.
+Changes the pieces in every word, while the circuit is in. Like the weights, it has no `Prove`, and needs `Keep`.
 
 ```cpp
 Circuit Quiet
 {
 	At(Always) { Scale(Expert(20, 7), 0.5f); }
+	Keep({ "2+2?" });
 }
 ```
 
@@ -216,7 +221,7 @@ Demands a proof of these pieces against `n` drawn groups, from 5 to 1000. It goe
 
 ## Rules
 
-A rule is decided in each word, while the model answers. The weights do not change here.
+A rule is decided in each word, while the model answers. The weights do not change here. A circuit with rules needs `Keep`.
 
 ```cpp
 Concept wrong = Region("example");
@@ -233,6 +238,7 @@ Circuit Example
 	At(FirstWord) { Scale(Head(24, 2), 1.0f - 2.0f * seen); }
 	At(FirstWord, Last(20)) { Skip(31); }
 	When(seen > 0.6f, Once) { EndThinking(); }
+	Keep({ "2+2?" });
 }
 ```
 
@@ -242,6 +248,12 @@ It reads:
 - **Time:** it acts for 8 words, counted again while the condition holds, and leaves little by little in 4.
 - **Route:** layer 16 is read and head 2 of layer 24 obeys, in every word.
 - **Stop:** for the first 20 words the experts of layer 31 are not even calculated; and past 0.6 the thinking is closed, only once.
+
+Three things to watch:
+
+- **`Push` goes up to 3,** counting the signal.
+- **A piece changed in `At(Always)` cannot be in a rule too:** the two strengths would multiply.
+- **A rule is decided after the last layer it reads.** That layer and the ones before it only change in the next word. With `Once` this is usually a mistake, and the compiler warns.
 
 ### When it acts
 
@@ -496,7 +508,7 @@ Without `-o`, the result goes to the screen.
 
 **`compile`** turns a program into a [`.circuit` file](circuit-file.md). A program with a `Region` needs `--directions`, the folder with the [measured directions](#directions). A program with questions, `Between`, `Keep`, `EndThinking` or `EndAnswer` needs `--model`, the file of the model whose words they are: see [With the tokenizer](#with-the-tokenizer).
 
-**`assemble CASE.json`** writes a program from a case of the Pulse tab of [live-weights](https://github.com/Aero-by-AI/live-weights): the layers that it loosened become `Remove`, and the ones that it tightened, `Reinforce`. The directions of the case are the `.npy` beside it, so the program compiles with `--directions` and the folder of the case.
+**`assemble CASE.json`** writes a program from a case of the Pulse tab of [live-weights](https://github.com/Aero-by-AI/live-weights): the layers that it loosened become `Remove`, and the ones that it tightened, `Reinforce`. The directions of the case are the `.npy` beside it, so the program compiles with `--directions` and the folder of the case, and with `--model`. It comes with a line asking for the questions of `Keep`, which you have to write.
 
 **`assemble TRACE.jsonl`** writes a program from the [trace](#the-trace) of an answer:
 

@@ -2,18 +2,20 @@
 
 [Back to the README](../README.md) · [The language](language.md) · [The proof](proof.md) · [The compiled file](circuit-file.md) · **Pulse Core in C++** · [The recurrent memory](meaning.md)
 
-Two headers, with the same words as the language:
+Three headers, with the same words as the language:
 
 - [`Pulse.h`](../src/Pulse.h): circuits, their file and the proof.
 - [`Signals.h`](../src/Signals.h): the rules, decided in each word. It includes the first one.
+- [`Judged.h`](../src/Judged.h): [what the proof said](circuit-file.md#what-the-proof-said), kept in the file of the circuit.
 
-They use only the standard library and know no engine: whoever runs the model gives them [eight functions](#connecting-an-engine). They need C++17 or later.
+They use only the standard library and know no engine: whoever runs the model gives them [nine functions](#connecting-an-engine). They need C++17 or later.
 
 Their tests run without a model:
 
 ```
 g++ -std=c++17 tests/test_proof.cpp -o test_proof && ./test_proof
 g++ -std=c++17 tests/test_rules.cpp -o test_rules && ./test_rules
+g++ -std=c++17 tests/test_judged.cpp -o test_judged && ./test_judged
 ```
 
 ## Writing a circuit
@@ -59,10 +61,12 @@ Three differences from the language:
 | `Prove(circuit, group, Random(n), name, questions)` | Asks for the proof. The name (`"key"`) and the questions are optional |
 | `Between(circuit, a, b)` | The two words whose distance is measured |
 | `Keep(circuit, question, words)` | An answer that must not change. Without `words`, 24. Set `circuit.stop` to the token that ends an answer |
-| `CheckCircuit(circuit, error)` | The rules of the compiler |
+| `CheckCircuit(circuit, error)` | The rules of the compiler, except the mandatory `Keep` and the conflicts between lines, so that a file made before them still goes in |
 | `WriteCircuit(circuit)` | The text of the circuit, without the `pulse 1` line |
 | `ReadCircuits(stream, circuits, error)` | Reads a `.circuit` file without rules. With an error, `circuits` stays as it was |
 | `ReadRuledCircuits(stream, circuits, error)` | In `Signals.h`. The same for any file: each one has a `circuit` and its `rules` |
+| `SaveJudged(file, verdicts, error)` | In `Judged.h`. Writes what the proof said at the end of the `.circuit` file |
+| `FindDoubt(ReadJudged(file), circuit, model)` | In `Judged.h`. Why this circuit does not count as proven in this model. Empty: it was proved there, just as it is |
 | `ProveCircuit(engine, circuit, text, seed, report, error)` | Runs all the proofs and the questions to keep, with the distortions in. `text` is used only by circuits without questions. The rules do not enter here |
 
 `ProveCircuit` gives back `false` only when something went wrong, such as a circuit that breaks a rule or an engine that failed. Whether the circuit passed is in `circuit.proven`.
@@ -93,7 +97,7 @@ In each verdict:
 
 [Demiurge](https://github.com/Aero-by-AI/demiurge) already has these functions, for the circuits ([`PulseDemiurge.h`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/src/PulseDemiurge.h)) and for the rules ([`SignalsDemiurge.h`](https://github.com/Aero-by-AI/demiurge/blob/main/pulse_language/src/SignalsDemiurge.h)). This section is for connecting another one, and those two files are a whole example.
 
-The engine is a type with another one inside, `Text`: one text, already read and stopped before its last word. Then come eight functions, in the same namespace as those types:
+The engine is a type with another one inside, `Text`: one text, already read and stopped before its last word. Then come nine functions, in the same namespace as those types:
 
 ```cpp
 #include "Pulse.h"
@@ -131,7 +135,10 @@ namespace MyEngine
 	// Puts in what the circuit has for every word: `circuit.distortions`, in their order, and `circuit.always`. It is for the texts opened after it.
 	bool TurnOn(Engine& engine, const Pulse::Circuit& circuit, std::string& error);
 
-	// Takes it out: the model as it was.
+	// The same matrices that `TurnOn` would change, kept in the same way, but with nothing changed in them.
+	bool TurnOnStill(Engine& engine, const Pulse::Circuit& circuit, std::string& error);
+
+	// Takes it out, after any of the two: the model as it was.
 	void TurnOff(Engine& engine);
 }
 
@@ -148,6 +155,7 @@ What the library expects from them:
 - **`ReadMargin` starts from the same state every time.** One call must leave no mark on the next.
 - **`DrawPieces` does not look at the effect.** Choose by kind, layer and size. The library itself refuses repeated groups and unfair sizes, and asks again.
 - **Everything random comes from `random`.** With the same seed, the proof has to give the same result.
+- **`TurnOnStill` is for `Keep`.** A matrix in 8 bits that a circuit changes may be kept in 32, and that alone can change a word of the answer. So the answers without the circuit are read with the same matrices in 32 bits. If your engine changes the matrix without changing how it is kept, it only has to return `true`; `TurnOff` comes after it. It entered on 2 January 2027: an engine connected before that needs it to compile with this `Pulse.h`.
 - **`TurnOn` never writes the file.** Change a copy of the matrix in memory, and give the original back in `TurnOff`. To undo with the opposite arithmetic leaves rounding behind.
 - **Only connect what passed.** If the circuit has a proof or a `Keep`, check `circuit.proven` before leaving it on. Any change made with the functions above sets it back to `false`.
 
