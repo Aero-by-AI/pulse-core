@@ -165,8 +165,31 @@ static void TestJudgement()
 	Check("together", Near(v.together, -4) && Near(v.doses[0], -3.2) && Near(v.doses[1], -4.8));
 	Check("alone", v.alone.size() == 2 && Near(v.alone[0], -3) && Near(v.alone[1], -1));
 	Check("equal push", Near(v.equalPush[0], -3 * std::sqrt(5.0)) && Near(v.equalPush[1], -std::sqrt(5.0) / 2));
-	Check("draws", v.draws.size() == 5 && Near(v.draws[0], -0.3)); // 0.1 each, stretched by 1 and by 2.
-	Check("chance", Near(chance, 1.0 / 6) && v.acting == 2 && v.first == 1 && Near(v.base, 10));
+	Check("draws", v.draws.size() == 19 && Near(v.draws[0], -0.3)); // 0.1 each, stretched by 1 and by 2.
+	Check("chance", Near(chance, 1.0 / 20) && v.acting == 2 && v.first == 1 && Near(v.base, 10));
+	Circuit aimed = MakeTwo(0);
+	aimed.proofs[0].target = 99;
+	aimed.proofs[0].draws = 39;
+	FakeText corrected = text;
+	corrected.changesAt = 0;
+	Check("wrong after", Judge(text, aimed, proven).outcome == OUTCOME_FAILS && !proven);
+	Check("corrected on second attempt", Judge(corrected, aimed, proven, &chance).draws.size() == 39 && proven && Near(chance, 1.0 / 40));
+	corrected.first = 99;
+	Check("right before", Judge(corrected, aimed, proven).outcome == OUTCOME_FAILS && !proven);
+	FakeEngine many;
+	many.texts[1] = corrected;
+	corrected.first = 1;
+	many.texts[2] = many.texts[3] = many.texts[4] = corrected;
+	aimed.proofs[0].questions = { { 1 }, { 2 }, { 3 }, { 4 } };
+	Report targeted;
+	std::string message;
+	Check("each target must improve", ProveCircuit(many, aimed, {}, 7, targeted, message) && !aimed.proven && targeted.proofs[0].held == 3);
+	many.texts[1] = corrected;
+	Check("all corrected", ProveCircuit(many, aimed, {}, 7, targeted, message) && aimed.proven);
+	std::istringstream saved("pulse 1\n" + WriteCircuit(aimed));
+	std::vector<Circuit> loaded;
+	std::string reason;
+	Check("target round trip", ReadCircuits(saved, loaded, reason) && loaded[0].proofs[0].target == 99);
 	v = Judge(text, MakeTwo(2), proven); // Stronger instead of off: the draws go the same way.
 	Check("stronger", v.outcome == OUTCOME_HOLDS && Near(v.together, 4) && Near(v.draws[0], 0.3));
 
@@ -190,7 +213,7 @@ static void TestJudgement()
 	Check("limit", Judge(small, MakeTwo(0), proven).outcome == OUTCOME_HOLDS);
 	small.oddSmall = true; // Drawn again until it is fair.
 	v = Judge(small, MakeTwo(0), proven);
-	Check("draws again", v.outcome == OUTCOME_HOLDS && v.draws.size() == 5 && Near(GetLargest(v.draws), 0.6));
+	Check("draws again", v.outcome == OUTCOME_HOLDS && v.draws.size() == 19 && Near(GetLargest(v.draws), 0.6));
 	FakeText few = text;
 	few.drawable = 1;
 	Check("no draws", Judge(few, MakeTwo(0), proven).outcome == OUTCOME_UNTESTED && !proven);
@@ -227,7 +250,7 @@ static void TestRest()
 	Check("loose", !CheckCircuit(circuit, error) && error == "Rest: expert 0 2 is changed but never proved");
 	Prove(circuit, { Expert(0, 2) }, Random(6), "second");
 	std::vector<Verdict> verdicts;
-	Check("both", ProveOne(text, circuit, verdicts, error) && verdicts.size() == 2 && verdicts[1].draws.size() == 6);
+	Check("both", ProveOne(text, circuit, verdicts, error) && verdicts.size() == 2 && verdicts[1].draws.size() == 19);
 	Check("rest on", Near(verdicts[0].together, -5) && Near(verdicts[0].draws[0], -2.1) && Near(verdicts[1].draws[0], -3.1));
 	Check("proven", circuit.proven);
 	Scale(circuit, { Expert(0, 3) }, 0);
@@ -278,7 +301,7 @@ static void TestQuestions()
 	bool proven = false;
 	FakeEngine used;
 	ProofReport r = prove({ good, good, good, good }, true, proven, &used);
-	Check("all hold", r.outcome == OUTCOME_HOLDS && proven && r.held == 4 && r.needed == 3 && Near(r.chance, 4.0 / 3 / 6));
+	Check("all hold", r.outcome == OUTCOME_HOLDS && proven && r.held == 4 && r.needed == 3 && Near(r.chance, 4.0 / 3 / 20));
 	Check("the two words", used.between.size() == 4 && used.between[3] == std::vector<int32_t>({ 1, 2 }));
 	r = prove({ good, bad, good, good }, true, proven);
 	Check("3 of 4", r.outcome == OUTCOME_HOLDS && proven && r.held == 3 && r.verdicts[1].outcome == OUTCOME_FAILS);

@@ -76,6 +76,29 @@ PLAIN = 'pulse 1\ncircuit A\nprove key 5\nlast_word expert 3 7 0\nlast_word head
 
 
 def test_programs():
+    class Tokens:
+        def cut(self, text):
+            return [9] if text == 'yes' else [1, 2]
+
+        def ask(self, text):
+            return [ord(text)]
+
+    source = in_circuit(KEY + OFF + 'Prove(key, Random(5, 2), { "a", "b", "c", "d" }, "yes");')
+    single = pulse.compile_program(in_circuit(KEY + OFF + 'Prove(key, Random(19), "yes");'))
+    check(pulse.needs_words(single) and 'target 9' in pulse.write_circuits(single, Tokens()), 'target on the supplied text')
+    result = pulse.write_circuits(pulse.compile_program(source), Tokens())
+    check('prove key 39\ntarget 9\n' in result, result)
+    wrong(source.replace('5, 2', '5, 0'), 'attempts', 5)
+    wrong(source.replace('5, 2', '5, 51'), 'attempts', 5)
+    try:
+        pulse.write_circuits(pulse.compile_program(source.replace('yes', 'two words')), Tokens())
+        check(False, 'accepted a split target')
+    except pulse.SourceError as e:
+        check('one target token' in str(e), str(e))
+    for wake in ('Fire', 'Write'):
+        program = in_circuit('Memory u = Remember(64);\nMemory m = Remember(64);\nAt(WakeUp) { ' + wake + '(m); }')
+        warnings = pulse.compile_program(program).get('warnings', [])
+        check(len(warnings) == 1 and warnings[0][0] == 3 and 'never used' in warnings[0][1], str(warnings))
     check(compiled(in_circuit(KEY + OFF + PROVE)) == PLAIN, 'plain')
     check(compiled(in_circuit(KEY + PROVE + OFF)) == PLAIN, 'the proof may come first')
     check(compiled(in_circuit(OFF + PROVE, KEY)) == PLAIN, 'global group')

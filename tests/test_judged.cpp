@@ -1,4 +1,4 @@
-// The verdict kept in the file of a circuit, and the file whole when the disk fails.
+// The verdict kept in the file of a circuit: what makes it worth nothing, and the file whole when the disk fails.
 //     g++ -std=c++17 tests/test_judged.cpp -o test_judged && ./test_judged [FOLDER]
 #include <cstdio>
 
@@ -19,8 +19,10 @@ extern "C" ssize_t read(int file, void* to, size_t size)
 		errno = EIO;
 		return g_then;
 	}
-	g_reads -= g_reads > 0;
-	return syscall(SYS_read, file, to, size);
+	if (g_reads < 0)
+		return syscall(SYS_read, file, to, size);
+	g_reads--; // In small pieces, so that the failure comes in the middle of the file.
+	return syscall(SYS_read, file, to, size < 8000 ? size : 8000);
 }
 #endif
 
@@ -59,6 +61,33 @@ static RuledCircuit MakeProved(uint32_t draws)
 	return made;
 }
 
+// The sum of the files written when the proof ran only the draws that the circuit asks.
+static uint64_t SumLines(const RuledCircuit& ruled)
+{
+	uint64_t sum = 14695981039346656037ull;
+	for (char letter : WriteCircuit(ruled.circuit) + WriteRules(ruled.rules))
+		sum = (sum ^ (uint8_t)letter) * 1099511628211ull;
+	return sum;
+}
+
+static void TestDraws()
+{
+	RuledCircuit few = MakeProved(5), enough = MakeProved(19), many = MakeProved(99);
+	auto ask = [](const RuledCircuit& ruled, uint64_t sum, bool proven)
+	{
+		std::vector<Judged> all(1);
+		all[0].name = "Made", all[0].sum = sum, all[0].proven = proven, all[0].model = "m";
+		return FindDoubt(all, ruled, "m");
+	};
+	std::string told = ask(few, SumLines(few), true);
+	Check("proved with 5", told == "proved with fewer draws than now needed", told);
+	Check("refused with 5", ask(few, SumLines(few), false) == "refused by its proof");
+	Check("5 asked, 19 made", ask(few, SumCircuit(few), true).empty());
+	Check("19", SumCircuit(enough) == SumLines(enough) && ask(enough, SumLines(enough), true).empty());
+	Check("99", SumCircuit(many) == SumLines(many));
+	Check("another circuit", ask(few, SumLines(enough), true) == "changed after its proof");
+}
+
 static void TestFile(const std::string& folder)
 {
 	std::string file = folder + "/judged.circuit", error;
@@ -85,10 +114,9 @@ static void TestFile(const std::string& folder)
 			bool saved = SaveJudged(file, fresh, error);
 			g_reads = -1;
 			std::string now = ReadAll(file), name = (then ? "disk fails after " : "ends after ") + std::to_string(reads);
-			// The end may be told right after the last letter: then the file was read whole, and the verdict goes in.
-			bool done = saved && now == text + WriteJudgedLine(fresh[0]), untouched = !saved && !error.empty() && now == text;
-			Check("the failure was made", g_hits > 0 || done, name);
-			Check("done or untouched", then && g_hits ? untouched : done || untouched, name + " reads: " + std::to_string(now.size()) + " of " + std::to_string(text.size()) + " letters left");
+			Check("the failure was made", g_hits > 0, name);
+			Check("whole after a failure", now == text, name + " reads: " + std::to_string(now.size()) + " of " + std::to_string(text.size()) + " letters left");
+			Check("the failure is told", !saved && !error.empty(), name);
 			Check("nothing beside", !std::filesystem::exists(file + ".new"), name);
 		}
 #endif
@@ -99,6 +127,7 @@ int main(int count, char** words)
 {
 	std::string folder = count > 1 ? words[1] : ".";
 	std::filesystem::create_directories(folder);
+	TestDraws();
 	TestFile(folder);
 	printf("%d of %d passed\n", g_checks - g_failures, g_checks);
 	return g_failures != 0;

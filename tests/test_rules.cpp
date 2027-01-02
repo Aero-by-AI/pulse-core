@@ -325,6 +325,17 @@ int main(int count, char** paths)
 {
 	for (int i = 1; i < count; i++)
 		TestWhole(paths[i]);
+	RuledCircuit marked;
+	marked.circuit = MakeCircuit("Marked");
+	Scale(marked.circuit, { Head(0, 1) }, 0);
+	Prove(marked.circuit, { Head(0, 1) }, Random(19));
+	Judged proof;
+	Check("read verdict", ReadJudgedLine(WriteJudgedLine({ "Marked", SumCircuit(marked), true, "test model" }), proof));
+	Check("missing verdict", !FindDoubt({}, marked, "test model").empty());
+	Check("same model", FindDoubt({ proof }, marked, "test model").empty());
+	Check("another model", !FindDoubt({ proof }, marked, "other").empty());
+	marked.circuit.proofs[0].target = 2;
+	Check("changed target", !FindDoubt({ proof }, marked, "test model").empty());
 	TestTime();
 	TestLimits();
 	TestRoute();

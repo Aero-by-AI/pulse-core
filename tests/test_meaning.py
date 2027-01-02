@@ -1,7 +1,7 @@
 """Tests of meaning.py, with a made-up model. Needs numpy.
   test_meaning.py            the tests
   test_meaning.py mutants    the tests again with planted defects: each one has to be seen"""
-import sys, tempfile, types
+import json, sys, tempfile, types
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
@@ -39,6 +39,13 @@ def run(mg):
         except mg.MeaningError as e: ok(part in str(e), f"{what}: said {e}"); return
         ok(False, f"{what}: was accepted")
     m = mg.parse_meaning(GOOD)
+    tabs = GOOD.replace("name     ", "name\t").replace(' at "', ' at\t"').replace('word "', 'word\t"')
+    ok(mg.parse_meaning(tabs) == m, "tabs between fields")
+    bank = GOOD.replace('"one x"  at "x"', '"the bankers pay" at "bank"')
+    refuses(lambda: mg.parse_meaning(bank), "is not", "bankers")
+    last = mg.parse_meaning(bank.replace("the bankers pay", "bank and bank, bankers"))
+    ok(last.yes[0].end == len("Say: bank and bank"), "last complete occurrence")
+    refuses(lambda: mg.parse_meaning(GOOD.replace('"one x"', '"one xy"')), "is not", "inside another word")
     ok([e.text for e in m.yes] == ["Say: one x", "Say: two # x"] and [e.text for e in m.no] == ["Say: three x", 'Say: four "x"'], "the examples")
     ok((m.trigger, m.target, m.limit, m.fade, m.keep, m.warnings) == ("x", 1.5, .5, 3, ["leave me"], []), "the fields")
     ok(mg.parse_meaning("\ufeff" + GOOD.replace("\n", "\r\n")).yes == m.yes, "a file saved by Windows")
@@ -50,6 +57,13 @@ def run(mg):
     # a made-up model: 3 streams of 5; the meaning is one direction in stream 1, and stream 2 has another difference that the adapter does not touch
     A = mg.Adapter("toy", 4, 3, 5, (1,)); way = np.zeros(15); way[5:10] = [0, 3, 0, 4, 0]; noise = np.random.default_rng(3).normal(size=15); beside = np.zeros(15); beside[12] = 7
     table = {"Say: one x": noise + way, "Say: two # x": noise + way + beside, "Say: three x": noise, 'Say: four "x"': noise}
+    framed = mg.parse_meaning(GOOD.replace("Say: {}", "Say: {} (x)"))
+    calls = []
+    def states(text, at):
+        calls.append(text)
+        return noise + way if "one" in text or "two" in text else noise
+    mg.make_circuit(framed, A, states)
+    ok(calls == ["Say: one x", "Say: two # x", "Say: three x", 'Say: four "x'], "frame cannot supply the last match")
     c = mg.make_circuit(m, A, lambda text, at: table[text], ternary=False)
     ok(np.allclose(c.write, way, atol=1e-6), "the direction, only in the stream of the adapter"); ok(abs(c.read @ c.write - 1) < 1e-6, "one push is one step of the ruler")
     ok(abs(mg.get_place(c, noise)) < 1e-6 and abs(mg.get_place(c, noise + way) - 1) < 1e-6, "0 and 1 of the ruler"); ok(abs(c.agree - 1) < 1e-6, "the two halves agree")
@@ -62,6 +76,29 @@ def run(mg):
     refuses(lambda: mg.make_circuit(m, A, lambda text, at: noise * np.nan), "not a number", "a broken state")
     refuses(lambda: mg.make_circuit(m, mg.Adapter("toy", 4, 3, 5, (3,)), lambda text, at: table[text]), "streams", "a stream that does not exist")
     with tempfile.TemporaryDirectory() as d:
+        for bad in (np.nan, np.inf, -np.inf):
+            refuses(lambda: mg.step(c, np.full(A.size, bad)), "state", "non-finite state")
+        refuses(lambda: mg.step(c, noise[:, None]), "shape", "wrong rank")
+        refuses(lambda: mg.step(c, noise, -1), "gain", "push past target")
+        bank = Path(d) / "bank"
+        mg.save_circuit(c, bank)
+        ok(np.array_equal(mg.load_circuit(bank, A).write, c.write), "same path without suffix")
+        wide = mg.Adapter("toy", 4, 1, 256, (0,))
+        wide_path = Path(d) / "wide.npz"
+        mg.save_circuit(mg.make_circuit(m, wide, lambda text, at: np.full(256, int("one" in text or "two" in text))), wide_path)
+        refuses(lambda: mg.load_circuit(wide_path, mg.Adapter("toy", 4, 2, 128, (0, 1))), "made for", "same size with two streams")
+        for other in (mg.Adapter("toy", 4, 1, 15, (0,)), mg.Adapter("toy", 4, 3, 5, (0,))):
+            refuses(lambda: mg.load_circuit(bank, other), "made for", "wrong stream layout")
+        old = Path(d) / "legacy.npz"
+        fields = {k: getattr(c, k) for k in mg.PLAIN}
+        legacy = dict(version=1, read=c.read, write=c.write, plain=json.dumps(fields))
+        np.savez(old, **legacy)
+        ok(np.array_equal(mg.load_circuit(old, A).read, c.read), "valid version 1")
+        for change in (dict(read=c.read * np.nan), dict(write=c.write[:10]), dict(write=np.full(A.size, np.inf)),
+                       *(dict(plain=json.dumps({**fields, key: value})) for key, value in
+                         (("limit", np.nan), ("limit", 0), ("target", np.inf), ("zero", np.nan), ("fade", -1)))):
+            np.savez(old, **{**legacy, **change})
+            refuses(lambda: mg.load_circuit(old, A), "damaged", str(change.keys()))
         p = Path(d) / "c.npz"; mg.save_circuit(c, p); back = mg.load_circuit(p, A)
         ok(all(np.array_equal(getattr(back, k), getattr(c, k)) for k in ("read", "write")) and all(getattr(back, k) == getattr(c, k) for k in mg.PLAIN), "saved and read again")
         for other in (mg.Adapter("other", 4, 3, 5, (1,)), mg.Adapter("toy", 5, 3, 5, (1,)), mg.Adapter("toy", 4, 1, 5, (0,))): refuses(lambda: mg.load_circuit(p, other), "made for", "the circuit of another model")
@@ -80,13 +117,23 @@ def run(mg):
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "t.npz"; mg.save_circuit(e, p); back = mg.load_circuit(p, A)
         ok(all(np.array_equal(getattr(back, k), getattr(e, k)) for k in ("read", "write", "trits", "force")) and all(getattr(back, k) == getattr(e, k) for k in mg.PLAIN), "three values saved and read again")
-        z = dict(np.load(p)); np.savez(p, **{**z, "version": 4}); refuses(lambda: mg.load_circuit(p, A), "version 4", "a circuit of the future"); np.savez(p, **{**z, "version": 2}); refuses(lambda: mg.load_circuit(p, A), "version 2", "a circuit that wrote in three values"); np.savez(p, **{**z, "write": z["write"] * np.nan}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a broken push"); np.savez(p, **{**z, "write": -z["write"]}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a push against the reading"); np.savez(p, **{**z, "write": 0 * z["write"]}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a push of zero"); np.savez(p, **{**z, "force": z["force"] * np.nan}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a broken force"); np.savez(p, **{**z, "used": z["used"] + 9}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a block that does not exist")
+        with np.load(p) as saved:
+            z = dict(saved)
+        legacy = {k: v for k, v in z.items() if k != 'layout'}
+        np.savez(p, **{**legacy, 'version': 3})
+        ok(np.array_equal(mg.load_circuit(p, A).read, e.read), "valid version 3")
+        for change in (dict(used=np.array([-1])), dict(used=np.array([1.5])), dict(force=-z["force"]),
+                       dict(used=np.array([1, 1]), write=np.repeat(z["write"], 2, 0), force=np.repeat(z["force"], 2),
+                            trits=np.repeat(z["trits"], 2))):
+            np.savez(p, **{**z, **change})
+            refuses(lambda: mg.load_circuit(p, A), "damaged", str(change.keys()))
+        np.savez(p, **{**z, "version": 5}); refuses(lambda: mg.load_circuit(p, A), "version 5", "a circuit of the future"); np.savez(p, **{**z, "version": 2}); refuses(lambda: mg.load_circuit(p, A), "version 2", "a circuit that wrote in three values"); np.savez(p, **{**z, "write": z["write"] * np.nan}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a broken push"); np.savez(p, **{**z, "write": -z["write"]}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a push against the reading"); np.savez(p, **{**z, "write": 0 * z["write"]}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a push of zero"); np.savez(p, **{**z, "force": z["force"] * np.nan}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a broken force"); np.savez(p, **{**z, "used": z["used"] + 9}); refuses(lambda: mg.load_circuit(p, A), "damaged", "a block that does not exist")
     return seen
 
-MUTANTS = [("gain.argmax(1)", "gain.argmin(1)"), ("np.arange(1, block + 1)", "1"), ("np.sign(a), 0)", "1, 0)"), ("if kept >= KEEPS:", "if True:"), ("c.read = get_read(few, c.write); ", ""), ("(f / step)", "(f / np.sqrt(step))"), ("if not step > 0:", "if False:"), ("write[used] = z", "write[used] = 0 * z"), ("c.zero = float(c.read.astype(np.float64) @ no.mean(0))", "pass"), ("version not in CIRCUITS", "False"), ("used.max() >= size // block or not np.isfinite", "not np.isfinite"),
+MUTANTS = [("gain.argmax(1)", "gain.argmin(1)"), ("np.arange(1, block + 1)", "1"), ("np.sign(a), 0)", "1, 0)"), ("if kept >= KEEPS:", "if True:"), ("c.read = get_read(few, c.write); ", ""), ("(f / step)", "(f / np.sqrt(step))"), ("if not step > 0:", "if step == 0:"), ("write[used] = z", "write[used] = 0 * z"), ("c.zero = float(c.read.astype(np.float64) @ no.mean(0))", "pass"), ("version not in CIRCUITS", "False"), ("used.max() >= size // block or not np.isfinite", "not np.isfinite"),
            ("yes.mean(0) - no.mean(0)", "no.mean(0) - yes.mean(0)"), ("write / size, None", "write / np.sqrt(size), None"), ("np.where(mask, state, 0.0)", "state"), ("float(read @ no.mean(0))", "0.0"), ("float(read @ no.mean(0))", "float(read @ yes.mean(0))"),
            (", 0.0), c.limit)", ", 0.0), 9e9)"), ("max(gain * (c.target - get_place(c, state)), 0.0)", "gain * (c.target - get_place(c, state))"), ("gain * (c.target", "(c.target"), ("c.model != adapter.model or ", ""), ("c.layer != adapter.layer or ", ""),
-           ("head + example + tail", "example"), ("if other != (word, n):", "if False:"), ('if "trigger" not in seen:', "if False:"), ("if version != VERSION:", "if False:"), ("if not np.isfinite(state).all():", "if False:"), ("if at not in example:", "if False:"),
+           ("head + example + tail", "example"), ("if other != (word, n):", "if False:"), ('if "trigger" not in seen:', "if False:"), ("if version != VERSION:", "if False:"), ("if not np.isfinite(state).all():", "if False:"), ("if not end:", "if False:"),
            ("if word in seen:", "if False:"), ('text.lstrip("\\ufeff")', "text"), ("if not math.isfinite(value):", "if False:"), ("        if left:\n", "        if False:\n")]
 
 def load(source):
